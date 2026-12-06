@@ -15,3 +15,5 @@ Build the pinned candidate under the ignored `build/compatibility/gtk3/` directo
 
 - Native Wayland interactive tester: menu acquisition PASS (user reports File, Edit and Search appearing after clicking the check-mark toolbar button). The demo creates its GtkMenuBar but does not attach it to the window until this button is clicked; earlier blank-menu runs did not exercise registration. Both the system appmenu module and the candidate were observed loaded in a prior run; their coexistence has not been validated. No system-wide changes to GTK module installation.
 - Pending: search result activation, attach/detach lifecycle, XWayland parity, module conflict resolution, and application-independent production integration.
+
+- Search popup separation commit `70c81881e1e603fe1f3cd50a0ec66ab0ba5efa5b`: user confirms search opens and displays menu results in both the GTK Wayland tester and Dolphin. Action execution and lifecycle are not yet confirmed.
