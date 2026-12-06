@@ -61,6 +61,7 @@ public:
     QRect screenGeometry() const;
     void setScreenGeometry(QRect geometry);
     QList<QAction *> flatActionList();
+    bool isSearchAction(const QAction *action) const { return action && action == m_searchAction.data(); }
 
 Q_SIGNALS:
     void requestActivateIndex(int index);

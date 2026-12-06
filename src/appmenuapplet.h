@@ -66,6 +66,8 @@ private:
     QMenu *createMenu(int idx) const;
     void setCurrentIndex(int currentIndex);
     void onMenuAboutToHide();
+    void onSearchAboutToHide();
+    QPointer<QMenu> m_searchPopup;
 
     int m_currentIndex = -1;
     int m_viewType = FullView;

@@ -137,6 +137,12 @@ QMenu *AppMenuApplet::createMenu(int idx) const
     return menu;
 }
 
+void AppMenuApplet::onSearchAboutToHide()
+{
+    m_searchPopup = nullptr;
+    setCurrentIndex(-1);
+}
+
 void AppMenuApplet::onMenuAboutToHide()
 {
     auto menuAction = m_currentMenu->menuAction();
@@ -165,15 +171,39 @@ Qt::Edges edgeFromLocation(Plasma::Types::Location location)
 
 void AppMenuApplet::trigger(QQuickItem *ctx, int idx)
 {
-    if (m_currentIndex == idx) {
+    if (m_currentIndex == idx && ((m_searchPopup && m_searchPopup->isVisible()) || (m_currentMenu && m_currentMenu->isVisible()))) {
         return;
     }
 
-    if (!ctx || !ctx->window() || !ctx->window()->screen()) {
+    if (!m_model || !ctx || !ctx->window() || !ctx->window()->screen()) {
         return;
     }
 
     QMenu *actionMenu = createMenu(idx);
+    const auto *model = qobject_cast<AppMenuModel *>(m_model.data());
+    auto *action = m_model ? m_model->index(idx, 0).data(AppMenuModel::ActionRole).value<QAction *>() : nullptr;
+    if (view() == FullView && model && model->isSearchAction(action) && actionMenu) {
+        // Search owns a QWidgetAction and live results; do not move these into
+        // the reusable application-menu popup.
+        if (m_currentMenu && m_currentMenu->isVisible()) {
+            m_currentMenu->hide();
+        }
+        m_searchPopup = actionMenu;
+        connect(actionMenu, &QMenu::aboutToHide, this, &AppMenuApplet::onSearchAboutToHide, Qt::UniqueConnection);
+        actionMenu->setProperty("_breeze_menu_seamless_edges", QVariant::fromValue(edgeFromLocation(location())));
+        actionMenu->winId();
+        actionMenu->windowHandle()->setTransientParent(ctx->window());
+        QPoint pos = ctx->window()->mapToGlobal(ctx->mapToScene(QPointF()).toPoint());
+        if (location() == Plasma::Types::TopEdge) {
+            pos.ry() += ctx->height();
+        }
+        setCurrentIndex(idx);
+        actionMenu->popup(pos);
+        return;
+    }
+    if (m_searchPopup) {
+        m_searchPopup->hide();
+    }
     if (actionMenu) {
         // this is a workaround where Qt will fail to realize a mouse has been released
         // this happens if a window which does not accept focus spawns a new window that takes focus and X grab
@@ -182,7 +212,7 @@ void AppMenuApplet::trigger(QQuickItem *ctx, int idx)
         // this causes the next click to go missing
 
         // by releasing manually we avoid that situation
-        auto ungrabMouseHack = [ctx]() {
+        auto ungrabMouseHack = [ctx = QPointer<QQuickItem>(ctx)]() {
             if (ctx && ctx->window() && ctx->window()->mouseGrabberItem()) {
                 // FIXME event forge thing enters press and hold move mode :/
                 ctx->window()->mouseGrabberItem()->ungrabMouse();

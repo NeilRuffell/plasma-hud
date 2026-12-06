@@ -181,10 +181,10 @@ int AppMenuModel::rowCount(const QModelIndex &parent) const
 
 void AppMenuModel::removeSearchActionsFromMenu()
 {
-    if (m_searchAction && m_searchAction->menu()) {
+    if (m_searchMenu) {
         for (const auto &action : std::as_const(m_currentSearchActions)) {
             if (action) {
-                m_searchAction->menu()->removeAction(action.data());
+                m_searchMenu->removeAction(action.data());
             }
         }
     }
@@ -194,14 +194,14 @@ void AppMenuModel::removeSearchActionsFromMenu()
 void AppMenuModel::insertSearchActionsIntoMenu(const QString &filter)
 {
     removeSearchActionsFromMenu();
-    if (filter.trimmed().isEmpty() || !m_searchAction || !m_searchAction->menu()) {
+    if (filter.trimmed().isEmpty() || !m_searchMenu) {
         return;
     }
     const auto actions = flatActionList();
     for (const auto &action : actions) {
         if (!action->isSeparator() && action->isEnabled() && action->isVisible()
             && action->text().contains(filter.trimmed(), Qt::CaseInsensitive)) {
-            m_searchAction->menu()->addAction(action);
+            m_searchMenu->addAction(action);
             m_currentSearchActions << action;
         }
     }
@@ -324,8 +324,10 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
                 return;
             }
             if (menu != m_menu) {
-                // Submenu imports complete asynchronously after the root menu.
-                Q_EMIT modelNeedsUpdate();
+                // Refresh search without recreating the panel delegates.
+                if (m_searchBar) {
+                    insertSearchActionsIntoMenu(m_searchBar->text());
+                }
                 return;
             }
 
