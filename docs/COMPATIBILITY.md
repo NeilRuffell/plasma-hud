@@ -17,3 +17,5 @@ Build the pinned candidate under the ignored `build/compatibility/gtk3/` directo
 - Pending: search result activation, attach/detach lifecycle, XWayland parity, module conflict resolution, and application-independent production integration.
 
 - Search popup separation commit `70c81881e1e603fe1f3cd50a0ec66ab0ba5efa5b`: user confirms search opens and displays menu results in both the GTK Wayland tester and Dolphin. Action execution and lifecycle are not yet confirmed.
+
+- GIMP 3.2.6 native Wayland with candidate module enabled: FAIL — slow startup followed by SIGSEGV; Script-Fu reported broken pipe. Root cause unknown, pending crash backtrace and baseline comparison. Do not adopt the candidate globally until resolved. No application-specific workaround.
