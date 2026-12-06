@@ -12,3 +12,6 @@ Build the pinned candidate under the ignored `build/compatibility/gtk3/` directo
 - CTest session-environment and settings: PASS.
 - CTest mnemonics: TIMEOUT at the explicit 30-second test property, including on rerun with `--timeout 120` (which does not override an explicit property). The TAP output reports all ten first-run assertions and the separate real-initial-bus-failure case as passing; the runner's successful completion has not been established.
 - Next: isolate runner completion from CTest and test native Wayland menu registration using the generic tester. No system-wide module installation.
+
+- Native Wayland interactive tester: menu acquisition PASS (user reports File, Edit and Search appearing after clicking the check-mark toolbar button). The demo creates its GtkMenuBar but does not attach it to the window until this button is clicked; earlier blank-menu runs did not exercise registration. Both the system appmenu module and the candidate were observed loaded in a prior run; their coexistence has not been validated. No system-wide changes to GTK module installation.
+- Pending: search result activation, attach/detach lifecycle, XWayland parity, module conflict resolution, and application-independent production integration.
