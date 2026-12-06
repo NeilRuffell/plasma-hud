@@ -75,17 +75,64 @@ public:
     ActionForId m_actionForId;
     QTimer m_pendingLayoutUpdateTimer;
 
-    QSet<int> m_idsRefreshedByAboutToShow;
     QSet<int> m_pendingLayoutUpdates;
+    QSet<int> m_refreshInFlight;
+    QSet<int> m_prefetchRefreshPending;
+    QSet<int> m_preparedMenus;
+    QTimer m_prefetchTimer;
+    bool m_prefetchEnabled = false;
+    bool m_prefetchBusy = false;
+    int m_preparingId = -1;
 
-    QDBusPendingCallWatcher *refresh(int id)
+    void refresh(int id, bool prefetch = false)
     {
+        if (m_refreshInFlight.contains(id)) {
+            m_pendingLayoutUpdates.insert(id);
+            if (prefetch) {
+                m_prefetchRefreshPending.insert(id);
+            }
+            return;
+        }
+        m_refreshInFlight.insert(id);
         auto call = m_interface->GetLayout(id, 1, QStringList());
         auto *watcher = new QDBusPendingCallWatcher(call, q);
         watcher->setProperty(DBUSMENU_PROPERTY_ID, id);
+        watcher->setProperty("_hud_prefetch", prefetch);
         QObject::connect(watcher, &QDBusPendingCallWatcher::finished, q, &DBusMenuImporter::slotGetLayoutFinished);
+    }
 
-        return watcher;
+    void schedulePrefetch()
+    {
+        if (m_prefetchEnabled && m_preparingId < 0 && !m_prefetchTimer.isActive()) {
+            m_prefetchTimer.start();
+        }
+    }
+
+    void finishPrefetch(int id)
+    {
+        if (m_preparingId != id) {
+            return;
+        }
+        if (auto *menu = menuForId(id); menu && !menu->isVisible()) {
+            sendEvent(id, QStringLiteral("closed"));
+        }
+        m_preparingId = -1;
+        schedulePrefetch();
+    }
+
+    void retireAction(QAction *action)
+    {
+        const int id = action->property(DBUSMENU_PROPERTY_ID).toInt();
+        if (auto *submenu = action->menu()) {
+            const auto children = submenu->actions();
+            for (auto *child : children) {
+                retireAction(child);
+            }
+            submenu->deleteLater();
+        }
+        m_actionForId.remove(id);
+        m_preparedMenus.remove(id);
+        action->deleteLater();
     }
 
     QMenu *createMenu(QWidget *parent)
@@ -268,6 +315,10 @@ DBusMenuImporter::DBusMenuImporter(const QString &service, const QString &path, 
     d->q = this;
     d->m_interface = new DBusMenuInterface(service, path, QDBusConnection::sessionBus(), this);
 
+    d->m_interface->setTimeout(3000);
+    d->m_prefetchTimer.setSingleShot(true);
+    d->m_prefetchTimer.setInterval(0);
+    connect(&d->m_prefetchTimer, &QTimer::timeout, this, &DBusMenuImporter::prepareNextMenu);
     d->m_pendingLayoutUpdateTimer.setSingleShot(true);
     connect(&d->m_pendingLayoutUpdateTimer, &QTimer::timeout, this, &DBusMenuImporter::processPendingLayoutUpdates);
 
@@ -278,6 +329,7 @@ DBusMenuImporter::DBusMenuImporter(const QString &service, const QString &path, 
             this,
             [this](const DBusMenuItemList &updatedList, const DBusMenuItemKeysList &removedList) {
                 d->slotItemsPropertiesUpdated(updatedList, removedList);
+                Q_EMIT searchContentsChanged();
             });
 
     d->refresh(0);
@@ -298,9 +350,6 @@ DBusMenuImporter::~DBusMenuImporter()
 void DBusMenuImporter::slotLayoutUpdated(uint revision, int parentId)
 {
     Q_UNUSED(revision)
-    if (d->m_idsRefreshedByAboutToShow.remove(parentId)) {
-        return;
-    }
     d->m_pendingLayoutUpdates << parentId;
     if (!d->m_pendingLayoutUpdateTimer.isActive()) {
         d->m_pendingLayoutUpdateTimer.start();
@@ -312,7 +361,67 @@ void DBusMenuImporter::processPendingLayoutUpdates()
     const QSet<int> ids = d->m_pendingLayoutUpdates;
     d->m_pendingLayoutUpdates.clear();
     for (int id : ids) {
-        d->refresh(id);
+        if (!d->m_refreshInFlight.contains(id)) {
+            if (d->menuForId(id)) {
+                d->refresh(id, d->m_prefetchRefreshPending.remove(id));
+            } else if (d->m_prefetchRefreshPending.remove(id)) {
+                d->finishPrefetch(id);
+            }
+        } else {
+            d->m_pendingLayoutUpdates.insert(id);
+        }
+    }
+}
+
+void DBusMenuImporter::prefetchMenuTree()
+{
+    d->m_prefetchEnabled = true;
+    d->schedulePrefetch();
+}
+
+bool DBusMenuImporter::isPrefetching() const
+{
+    return d->m_prefetchBusy;
+}
+
+void DBusMenuImporter::prepareNextMenu()
+{
+    // Traverse only reachable menus. IDs are scoped to this importer.
+    QList<QMenu *> queue{menu()};
+    QSet<QMenu *> visited;
+    while (!queue.isEmpty()) {
+        auto *parent = queue.takeFirst();
+        if (!parent || visited.contains(parent)) {
+            continue;
+        }
+        visited.insert(parent);
+        for (auto *action : parent->actions()) {
+            auto *submenu = action->menu();
+            if (!submenu) {
+                continue;
+            }
+            const int id = action->property(DBUSMENU_PROPERTY_ID).toInt();
+            if (id != 0 && !d->m_preparedMenus.contains(id)) {
+                d->m_preparedMenus.insert(id);
+                d->m_preparingId = id;
+                if (!d->m_prefetchBusy) {
+                    d->m_prefetchBusy = true;
+                    Q_EMIT prefetchStateChanged();
+                }
+                auto *watcher = new QDBusPendingCallWatcher(d->m_interface->AboutToShow(id), this);
+                watcher->setProperty(DBUSMENU_PROPERTY_ID, id);
+                watcher->setProperty("_hud_prefetch", true);
+                connect(watcher, &QDBusPendingCallWatcher::finished, this, &DBusMenuImporter::slotAboutToShowDBusCallFinished);
+                // Some exporters populate on opened instead of AboutToShow.
+                d->sendEvent(id, QStringLiteral("opened"));
+                return;
+            }
+            queue.append(submenu);
+        }
+    }
+    if (d->m_prefetchBusy) {
+        d->m_prefetchBusy = false;
+        Q_EMIT prefetchStateChanged();
     }
 }
 
@@ -368,7 +477,19 @@ void DBusMenuImporter::slotItemActivationRequested(int id, uint /*timestamp*/)
 void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
 {
     int parentId = watcher->property(DBUSMENU_PROPERTY_ID).toInt();
+    const bool prefetch = watcher->property("_hud_prefetch").toBool();
     watcher->deleteLater();
+    d->m_refreshInFlight.remove(parentId);
+    // Re-run any layout invalidation received while a call was outstanding.
+    if (!d->m_pendingLayoutUpdates.isEmpty()) {
+        d->m_pendingLayoutUpdateTimer.start();
+    }
+    const auto finish = [this, parentId, prefetch] {
+        if (prefetch) {
+            d->finishPrefetch(parentId);
+        }
+        d->schedulePrefetch();
+    };
 
     QMenu *menu = d->menuForId(parentId);
 
@@ -378,6 +499,7 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
         if (menu) {
             Q_EMIT menuUpdated(menu);
         }
+        finish();
         return;
     }
 
@@ -388,6 +510,7 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
 
     if (!menu) {
         qDebug(DBUSMENUQT) << "No menu for id" << parentId;
+        finish();
         return;
     }
 
@@ -400,14 +523,8 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
     for (QAction *action : menu->actions()) {
         int id = action->property(DBUSMENU_PROPERTY_ID).toInt();
         if (!newDBusMenuItemIds.contains(id)) {
-            // Not calling removeAction() as QMenu will immediately close when it becomes empty,
-            // which can happen when an application completely reloads this menu.
-            // When the action is deleted deferred, it is removed from the menu.
-            action->deleteLater();
-            if (action->menu()) {
-                action->menu()->deleteLater();
-            }
-            d->m_actionForId.remove(id);
+            menu->removeAction(action);
+            d->retireAction(action);
         }
     }
 
@@ -420,8 +537,11 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
             action = d->createAction(id, dbusMenuItem.properties, menu);
             d->m_actionForId.insert(id, action);
 
-            connect(action, &QObject::destroyed, this, [this, id]() {
-                d->m_actionForId.remove(id);
+            connect(action, &QObject::destroyed, this, [this, id, action]() {
+                if (d->m_actionForId.value(id) == action) {
+                    d->m_actionForId.remove(id);
+                    d->m_preparedMenus.remove(id);
+                }
             });
 
             connect(action, &QAction::triggered, this, [id, this]() {
@@ -441,13 +561,22 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
             filteredKeys.removeOne(QStringLiteral("toggle-type"));
             filteredKeys.removeOne(QStringLiteral("children-display"));
             d->updateAction(*it, dbusMenuItem.properties, filteredKeys);
-            // Move the action to the tail so we can keep the order same as the dbus request.
-            menu->removeAction(action);
-            menu->addAction(action);
+            // Ordering is reconciled once below without emptying an open menu.
         }
     }
 
+    int position = 0;
+    for (const auto &item : std::as_const(rootItem.children)) {
+        auto *action = d->m_actionForId.value(item.id);
+        const auto current = menu->actions();
+        if (action && current.value(position) != action) {
+            menu->insertAction(current.value(position), action);
+        }
+        ++position;
+    }
     Q_EMIT menuUpdated(menu);
+    Q_EMIT searchContentsChanged();
+    finish();
 }
 
 void DBusMenuImporter::actionActivated(int id)
@@ -486,10 +615,19 @@ void DBusMenuImporter::updateMenu(QMenu *menu)
 void DBusMenuImporter::slotAboutToShowDBusCallFinished(QDBusPendingCallWatcher *watcher)
 {
     int id = watcher->property(DBUSMENU_PROPERTY_ID).toInt();
+    const bool prefetch = watcher->property("_hud_prefetch").toBool();
     watcher->deleteLater();
 
     QMenu *menu = d->menuForId(id);
     if (!menu) {
+        if (prefetch) {
+            d->finishPrefetch(id);
+        }
+        return;
+    }
+    if (prefetch) {
+        // Fetch even when AboutToShow returns false or is unsupported.
+        d->refresh(id, true);
         return;
     }
 
@@ -504,7 +642,6 @@ void DBusMenuImporter::slotAboutToShowDBusCallFinished(QDBusPendingCallWatcher *
     bool needRefresh = reply.argumentAt<0>();
 
     if (needRefresh || menu->actions().isEmpty()) {
-        d->m_idsRefreshedByAboutToShow << id;
         d->refresh(id);
     } else if (menu) {
         Q_EMIT menuUpdated(menu);

@@ -137,17 +137,12 @@ QMenu *AppMenuApplet::createMenu(int idx) const
     return menu;
 }
 
-void AppMenuApplet::onSearchAboutToHide()
-{
-    m_searchPopup = nullptr;
-    setCurrentIndex(-1);
-}
-
 void AppMenuApplet::onMenuAboutToHide()
 {
-    auto menuAction = m_currentMenu->menuAction();
-    menuAction->setMenu(m_sourceMenu);
-    setCurrentIndex(-1);
+    if (sender() == m_currentMenu) {
+        m_currentMenu = nullptr;
+        setCurrentIndex(-1);
+    }
 }
 
 Qt::Edges edgeFromLocation(Plasma::Types::Location location)
@@ -171,124 +166,54 @@ Qt::Edges edgeFromLocation(Plasma::Types::Location location)
 
 void AppMenuApplet::trigger(QQuickItem *ctx, int idx)
 {
-    if (m_currentIndex == idx && ((m_searchPopup && m_searchPopup->isVisible()) || (m_currentMenu && m_currentMenu->isVisible()))) {
-        return;
-    }
-
     if (!m_model || !ctx || !ctx->window() || !ctx->window()->screen()) {
         return;
     }
-
-    QMenu *actionMenu = createMenu(idx);
-    const auto *model = qobject_cast<AppMenuModel *>(m_model.data());
-    auto *action = m_model ? m_model->index(idx, 0).data(AppMenuModel::ActionRole).value<QAction *>() : nullptr;
-    if (view() == FullView && model && model->isSearchAction(action) && actionMenu) {
-        // Search owns a QWidgetAction and live results; do not move these into
-        // the reusable application-menu popup.
-        if (m_currentMenu && m_currentMenu->isVisible()) {
-            m_currentMenu->hide();
-        }
-        m_searchPopup = actionMenu;
-        connect(actionMenu, &QMenu::aboutToHide, this, &AppMenuApplet::onSearchAboutToHide, Qt::UniqueConnection);
-        actionMenu->setProperty("_breeze_menu_seamless_edges", QVariant::fromValue(edgeFromLocation(location())));
-        actionMenu->winId();
-        actionMenu->windowHandle()->setTransientParent(ctx->window());
-        QPoint pos = ctx->window()->mapToGlobal(ctx->mapToScene(QPointF()).toPoint());
-        if (location() == Plasma::Types::TopEdge) {
-            pos.ry() += ctx->height();
-        }
-        setCurrentIndex(idx);
-        actionMenu->popup(pos);
+    if (m_currentIndex == idx && m_currentMenu && m_currentMenu->isVisible()) {
         return;
     }
-    if (m_searchPopup) {
-        m_searchPopup->hide();
+
+    QPointer<QMenu> actionMenu = createMenu(idx);
+    if (m_currentMenu && m_currentMenu != actionMenu) {
+        m_currentMenu->hide();
     }
-    if (actionMenu) {
-        // this is a workaround where Qt will fail to realize a mouse has been released
-        // this happens if a window which does not accept focus spawns a new window that takes focus and X grab
-        // whilst the mouse is depressed
-        // https://bugreports.qt.io/browse/QTBUG-59044
-        // this causes the next click to go missing
-
-        // by releasing manually we avoid that situation
-        auto ungrabMouseHack = [ctx = QPointer<QQuickItem>(ctx)]() {
-            if (ctx && ctx->window() && ctx->window()->mouseGrabberItem()) {
-                // FIXME event forge thing enters press and hold move mode :/
-                ctx->window()->mouseGrabberItem()->ungrabMouse();
-            }
-        };
-
-        if (view() == FullView) {
-            if (!m_currentMenu) {
-                m_currentMenu = new QMenu(qobject_cast<QWidget *>(actionMenu->parent()));
-                connect(m_currentMenu, &QMenu::aboutToHide, this, &AppMenuApplet::onMenuAboutToHide, Qt::UniqueConnection);
-            } else if (m_sourceMenu != actionMenu) {
-                auto menuAction = m_currentMenu->menuAction();
-                for (QAction *action : m_currentMenu->actions()) {
-                    m_currentMenu->removeAction(action);
-                    m_sourceMenu->addAction(action);
-                }
-                menuAction->setMenu(m_sourceMenu);
-            }
-            m_sourceMenu = actionMenu;
-            auto menuAction = m_sourceMenu->menuAction();
-            for (QAction *action : m_sourceMenu->actions()) {
-                m_sourceMenu->removeAction(action);
-                m_currentMenu->addAction(action);
-            }
-            menuAction->setMenu(m_currentMenu);
-        } else {
-            m_currentMenu = actionMenu;
-            m_sourceMenu = actionMenu;
-        }
-
-        QTimer::singleShot(0, ctx, ungrabMouseHack);
-        // end workaround
-
-        const auto &geo = ctx->window()->screen()->availableVirtualGeometry();
-
-        QPoint pos = ctx->window()->mapToGlobal(ctx->mapToScene(QPointF()).toPoint());
-
-        const Qt::Edges edges = edgeFromLocation(location());
-        m_currentMenu->setProperty("_breeze_menu_seamless_edges", QVariant::fromValue(edges));
-
-        if (location() == Plasma::Types::TopEdge) {
-            pos.setY(pos.y() + ctx->height());
-        }
-
-        m_currentMenu->adjustSize();
-
-        pos = QPoint(qBound(geo.x(), pos.x(), geo.x() + geo.width() - m_currentMenu->width()),
-                     qBound(geo.y(), pos.y(), geo.y() + geo.height() - m_currentMenu->height()));
-
-        if (view() == FullView) {
-            if (m_currentMenu->isVisible()) {
-                m_currentMenu->move(pos);
-            } else {
-                m_currentMenu->installEventFilter(this);
-                m_currentMenu->winId(); // create window handle
-                m_currentMenu->windowHandle()->setTransientParent(ctx->window());
-                m_currentMenu->popup(pos);
-            }
-        } else if (view() == CompactView) {
-            if (m_currentMenu->isEmpty()) {
-                // don't try to popup an empty menu in case the app gives us one
-                return;
-            }
-            m_currentMenu->popup(pos);
-            connect(actionMenu, &QMenu::aboutToHide, this, &AppMenuApplet::onMenuAboutToHide, Qt::UniqueConnection);
-        }
-
-        setCurrentIndex(idx);
-
-        // FIXME TODO connect only once
-    } else { // is it just an action without a menu?
+    if (!actionMenu) {
         if (auto *action = m_model->index(idx, 0).data(AppMenuModel::ActionRole).value<QAction *>()) {
-            Q_ASSERT(!action->menu());
-            action->trigger();
+            if (!action->menu() && action->isEnabled() && action->isVisible()) {
+                action->trigger();
+            }
         }
+        return;
     }
+
+    // Keep the imported menu tree intact: moving QActions between QMenus
+    // invalidates parent/child traversal and importer menuForId lookups.
+    m_currentMenu = actionMenu;
+    connect(actionMenu.data(), &QMenu::aboutToHide, this, &AppMenuApplet::onMenuAboutToHide, Qt::UniqueConnection);
+    const auto *model = qobject_cast<AppMenuModel *>(m_model.data());
+    const auto *action = m_model->index(idx, 0).data(AppMenuModel::ActionRole).value<QAction *>();
+    const bool search = view() == FullView && model && model->isSearchAction(action);
+    if (!search && view() == FullView) {
+        actionMenu->installEventFilter(this);
+    }
+    QTimer::singleShot(0, ctx, [ctx = QPointer<QQuickItem>(ctx)] {
+        if (ctx && ctx->window() && ctx->window()->mouseGrabberItem()) {
+            ctx->window()->mouseGrabberItem()->ungrabMouse();
+        }
+    });
+    QPoint pos = ctx->window()->mapToGlobal(ctx->mapToScene(QPointF()).toPoint());
+    actionMenu->setProperty("_breeze_menu_seamless_edges", QVariant::fromValue(edgeFromLocation(location())));
+    if (location() == Plasma::Types::TopEdge) {
+        pos.ry() += ctx->height();
+    }
+    actionMenu->adjustSize();
+    const auto geo = ctx->window()->screen()->availableVirtualGeometry();
+    pos.setX(qBound(geo.left(), pos.x(), qMax(geo.left(), geo.right() - actionMenu->width() + 1)));
+    pos.setY(qBound(geo.top(), pos.y(), qMax(geo.top(), geo.bottom() - actionMenu->height() + 1)));
+    actionMenu->winId();
+    actionMenu->windowHandle()->setTransientParent(ctx->window());
+    setCurrentIndex(idx);
+    actionMenu->popup(pos);
 }
 
 // FIXME TODO doesn't work on submenu

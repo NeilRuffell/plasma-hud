@@ -94,6 +94,9 @@ private:
     QPointer<QAction> m_searchAction;
     QList<QPointer<QAction>> m_currentSearchActions;
     QPointer<QLineEdit> m_searchBar;
+    QPointer<QAction> m_indexingStatus;
+    bool m_searchRefreshPending = false;
+    void scheduleSearchRefresh();
 
     void removeSearchActionsFromMenu();
     void insertSearchActionsIntoMenu(const QString &filter = QString());

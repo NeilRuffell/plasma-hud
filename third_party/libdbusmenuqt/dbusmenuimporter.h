@@ -32,6 +32,9 @@ public:
     ~DBusMenuImporter() override;
 
     QAction *actionForId(int id) const;
+    // Asynchronously prepare every reachable submenu, including lazy exporters.
+    void prefetchMenuTree();
+    bool isPrefetching() const;
 
     /**
      * The menu created from listening to the DBusMenuExporter over DBus
@@ -55,6 +58,8 @@ Q_SIGNALS:
      * @see updateMenu()
      */
     void menuUpdated(QMenu *);
+    void searchContentsChanged();
+    void prefetchStateChanged();
 
     /**
      * Emitted when the exporter was asked to activate an action
@@ -83,6 +88,7 @@ protected:
     void sendClickedEvent(int id);
 
 private Q_SLOTS:
+    void prepareNextMenu();
     void slotMenuAboutToShow();
     void slotMenuAboutToHide();
     void slotAboutToShowDBusCallFinished(QDBusPendingCallWatcher *);

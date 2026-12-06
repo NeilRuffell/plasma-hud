@@ -18,6 +18,9 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QWidgetAction>
+#include <QTimer>
+#include <QSet>
+#include <functional>
 #include <algorithm>
 
 #include <abstracttasksmodel.h>
@@ -74,7 +77,13 @@ AppMenuModel::AppMenuModel(QObject *parent)
     // we'll select the new menu when the focus changes
     connect(m_serviceWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &serviceName) {
         if (serviceName == m_serviceName) {
+            removeSearchActionsFromMenu();
+            m_importer.reset();
+            m_menu = nullptr;
+            m_serviceName.clear();
+            m_menuObjectPath.clear();
             setMenuAvailable(false);
+            setVisible(false);
             Q_EMIT modelNeedsUpdate();
         }
     });
@@ -110,7 +119,19 @@ AppMenuModel::AppMenuModel(QObject *parent)
         searchAction->setDefaultWidget(searchBar);
         m_searchMenu->addAction(searchAction);
         m_searchMenu->addSeparator();
+        m_indexingStatus = m_searchMenu->addAction(i18n("Indexing menus…"));
+        m_indexingStatus->setEnabled(false);
+        m_indexingStatus->setVisible(false);
         m_searchAction->setMenu(m_searchMenu.get());
+        connect(m_searchMenu.get(), &QMenu::aboutToShow, this, [this] {
+            if (m_importer) {
+                m_importer->prefetchMenuTree();
+            }
+            scheduleSearchRefresh();
+            if (m_searchBar) {
+                m_searchBar->setFocus(Qt::PopupFocusReason);
+            }
+        });
     }
 }
 
@@ -199,12 +220,33 @@ void AppMenuModel::insertSearchActionsIntoMenu(const QString &filter)
     }
     const auto actions = flatActionList();
     for (const auto &action : actions) {
+        QString label = action->text();
+        label.replace(QStringLiteral("&&"), QString(QChar(0xE000)));
+        label.remove(u'&');
+        label.replace(QChar(0xE000), u'&');
         if (!action->isSeparator() && action->isEnabled() && action->isVisible()
-            && action->text().contains(filter.trimmed(), Qt::CaseInsensitive)) {
+            && label.contains(filter.trimmed(), Qt::CaseInsensitive)) {
             m_searchMenu->addAction(action);
             m_currentSearchActions << action;
         }
     }
+}
+
+void AppMenuModel::scheduleSearchRefresh()
+{
+    if (m_searchRefreshPending) {
+        return;
+    }
+    m_searchRefreshPending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_searchRefreshPending = false;
+        if (m_indexingStatus) {
+            m_indexingStatus->setVisible(m_importer && m_importer->isPrefetching());
+        }
+        if (m_searchBar) {
+            insertSearchActionsIntoMenu(m_searchBar->text());
+        }
+    });
 }
 
 void AppMenuModel::update()
@@ -242,12 +284,26 @@ QList<QAction *> AppMenuModel::flatActionList()
     if (!m_menuAvailable || !m_menu) {
         return ret;
     }
-    const auto actions = m_menu->findChildren<QAction *>();
-    for (auto &action : actions) {
-        if (action->menu() == nullptr) {
-            ret << action;
+    QSet<QMenu *> visited;
+    QSet<QAction *> seen;
+    std::function<void(QMenu *)> walk = [&](QMenu *menu) {
+        if (!menu || visited.contains(menu)) {
+            return;
         }
-    }
+        visited.insert(menu);
+        for (auto *action : menu->actions()) {
+            if (!action->isVisible() || !action->isEnabled() || action->isSeparator()) {
+                continue;
+            }
+            if (action->menu()) {
+                walk(action->menu());
+            } else if (!seen.contains(action)) {
+                seen.insert(action);
+                ret << action;
+            }
+        }
+    };
+    walk(m_menu);
     return ret;
 }
 
@@ -290,9 +346,7 @@ QVariant AppMenuModel::data(const QModelIndex &index, int role) const
 void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QString &menuObjectPath)
 {
     if (m_serviceName == serviceName && m_menuObjectPath == menuObjectPath) {
-        if (m_importer) {
-            QMetaObject::invokeMethod(m_importer.get(), "updateMenu", Qt::QueuedConnection);
-        }
+        // LayoutUpdated and ItemsPropertiesUpdated maintain the existing endpoint.
         return;
     }
 
@@ -301,6 +355,11 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
         m_searchBar->clear();
     }
     removeSearchActionsFromMenu();
+    if (m_searchMenu && m_searchMenu->isVisible()) {
+        m_searchMenu->hide();
+    }
+    m_menu = nullptr;
+    setMenuAvailable(false);
 
     if (serviceName.isEmpty() || menuObjectPath.isEmpty()) {
         setMenuAvailable(false);
@@ -316,7 +375,8 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
         m_serviceWatcher->setWatchedServices(QStringList({m_serviceName}));
 
         m_importer = std::make_unique<KDBusMenuImporter>(serviceName, menuObjectPath);
-        QMetaObject::invokeMethod(m_importer.get(), "updateMenu", Qt::QueuedConnection);
+        connect(m_importer.get(), &DBusMenuImporter::searchContentsChanged, this, &AppMenuModel::scheduleSearchRefresh);
+        connect(m_importer.get(), &DBusMenuImporter::prefetchStateChanged, this, &AppMenuModel::scheduleSearchRefresh);
 
         connect(m_importer.get(), &DBusMenuImporter::menuUpdated, this, [=, this](QMenu *menu) {
             m_menu = m_importer->menu();
@@ -324,10 +384,7 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
                 return;
             }
             if (menu != m_menu) {
-                // Refresh search without recreating the panel delegates.
-                if (m_searchBar) {
-                    insertSearchActionsIntoMenu(m_searchBar->text());
-                }
+                scheduleSearchRefresh();
                 return;
             }
 
@@ -341,9 +398,14 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
                 setMenuAvailable(true);
             }
 
-            // cache first layer of sub menus, which we'll be popping up
+            // Prepare all reachable submenus asynchronously, including lazy menus.
+            m_importer->prefetchMenuTree();
             const auto actions = m_menu->actions();
             for (QAction *a : actions) {
+                if (a->property("_hud_panel_connected").toBool()) {
+                    continue;
+                }
+                a->setProperty("_hud_panel_connected", true);
                 // signal dataChanged when the action changes
                 connect(a, &QAction::changed, this, [this, a] {
                     if (m_menuAvailable && m_menu) {
@@ -357,9 +419,7 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
 
                 connect(a, &QAction::destroyed, this, &AppMenuModel::modelNeedsUpdate);
 
-                if (a->menu()) {
-                    m_importer->updateMenu(a->menu());
-                }
+                // Recursive preparation is owned by the importer.
             }
 
             setMenuAvailable(true);
@@ -379,9 +439,7 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
             }
         });
 
-        setMenuAvailable(true);
         setVisible(true);
-
         Q_EMIT modelNeedsUpdate();
     }
 }
