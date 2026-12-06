@@ -18,6 +18,7 @@
 #include <Plasma/Containment>
 
 class QMenu;
+class QLineEdit;
 class QModelIndex;
 class QDBusServiceWatcher;
 class KDBusMenuImporter;
@@ -79,7 +80,7 @@ Q_SIGNALS:
     void visibleChanged();
 
 private:
-    bool m_menuAvailable;
+    bool m_menuAvailable = false;
     bool m_allScreens = true;
     bool m_updatePending = false;
     bool m_visible = true;
@@ -90,7 +91,8 @@ private:
     std::unique_ptr<QMenu> m_searchMenu;
     QPointer<QMenu> m_menu;
     QPointer<QAction> m_searchAction;
-    QList<QAction *> m_currentSearchActions;
+    QList<QPointer<QAction>> m_currentSearchActions;
+    QPointer<QLineEdit> m_searchBar;
 
     void removeSearchActionsFromMenu();
     void insertSearchActionsIntoMenu(const QString &filter = QString());
