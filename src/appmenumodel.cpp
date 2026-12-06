@@ -6,6 +6,7 @@
 */
 
 #include "appmenumodel.h"
+#include "hudsearchwidget.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -15,12 +16,8 @@
 
 // Includes for the menu search.
 #include <KLocalizedString>
-#include <QLineEdit>
-#include <QListView>
 #include <QWidgetAction>
 #include <QTimer>
-#include <QSet>
-#include <functional>
 #include <algorithm>
 
 #include <abstracttasksmodel.h>
@@ -77,7 +74,7 @@ AppMenuModel::AppMenuModel(QObject *parent)
     // we'll select the new menu when the focus changes
     connect(m_serviceWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &serviceName) {
         if (serviceName == m_serviceName) {
-            removeSearchActionsFromMenu();
+            clearSearch();
             m_importer.reset();
             m_menu = nullptr;
             m_serviceName.clear();
@@ -95,42 +92,25 @@ AppMenuModel::AppMenuModel(QObject *parent)
         m_searchAction->setObjectName(QStringLiteral("appmenu"));
 
         m_searchMenu.reset(new QMenu);
-        auto searchAction = new QWidgetAction(this);
-        auto searchBar = new QLineEdit;
-        m_searchBar = searchBar;
-        searchBar->setClearButtonEnabled(true);
-        searchBar->setPlaceholderText(i18n("Search…"));
-        searchBar->setMinimumWidth(200);
-        searchBar->setContentsMargins(4, 4, 4, 4);
-        connect(searchBar, &QLineEdit::textChanged, this, [searchBar, this]() mutable {
-            insertSearchActionsIntoMenu(searchBar->text());
-        });
-        connect(searchBar, &QLineEdit::returnPressed, this, [this]() mutable {
-            for (const auto &action : std::as_const(m_currentSearchActions)) {
-                if (action && action->isEnabled() && action->isVisible()) {
-                    action->trigger();
-                    break;
-                }
-            }
-        });
-        connect(this, &AppMenuModel::modelNeedsUpdate, searchBar, [this, searchBar]() mutable {
-            insertSearchActionsIntoMenu(searchBar->text());
-        });
-        searchAction->setDefaultWidget(searchBar);
+        auto *searchAction = new QWidgetAction(m_searchMenu.get());
+        auto *widget = new HudSearchWidget;
+        m_searchWidget = widget;
+        searchAction->setDefaultWidget(widget);
         m_searchMenu->addAction(searchAction);
-        m_searchMenu->addSeparator();
-        m_indexingStatus = m_searchMenu->addAction(i18n("Indexing menus…"));
-        m_indexingStatus->setEnabled(false);
-        m_indexingStatus->setVisible(false);
         m_searchAction->setMenu(m_searchMenu.get());
+        connect(widget, &HudSearchWidget::actionChosen, m_searchMenu.get(), &QMenu::hide);
+        connect(widget, &HudSearchWidget::dismissed, m_searchMenu.get(), &QMenu::hide);
+        connect(this, &AppMenuModel::modelNeedsUpdate, this, &AppMenuModel::scheduleSearchRefresh);
         connect(m_searchMenu.get(), &QMenu::aboutToShow, this, [this] {
             if (m_importer) {
                 m_importer->prefetchMenuTree();
             }
             scheduleSearchRefresh();
-            if (m_searchBar) {
-                m_searchBar->setFocus(Qt::PopupFocusReason);
-            }
+            QTimer::singleShot(0, this, [this] {
+                if (m_searchWidget && m_searchMenu->isVisible()) {
+                    m_searchWidget->focusSearch();
+                }
+            });
         });
     }
 }
@@ -200,35 +180,18 @@ int AppMenuModel::rowCount(const QModelIndex &parent) const
     return m_menu->actions().count() + (m_searchAction ? 1 : 0);
 }
 
-void AppMenuModel::removeSearchActionsFromMenu()
+void AppMenuModel::clearSearch()
 {
-    if (m_searchMenu) {
-        for (const auto &action : std::as_const(m_currentSearchActions)) {
-            if (action) {
-                m_searchMenu->removeAction(action.data());
-            }
-        }
+    if (m_searchWidget) {
+        m_searchWidget->setMenuRoot(nullptr);
+        m_searchWidget->clearQuery();
     }
-    m_currentSearchActions.clear();
 }
 
-void AppMenuModel::insertSearchActionsIntoMenu(const QString &filter)
+void AppMenuModel::configureSearchPopup(const QSize &availableSize)
 {
-    removeSearchActionsFromMenu();
-    if (filter.trimmed().isEmpty() || !m_searchMenu) {
-        return;
-    }
-    const auto actions = flatActionList();
-    for (const auto &action : actions) {
-        QString label = action->text();
-        label.replace(QStringLiteral("&&"), QString(QChar(0xE000)));
-        label.remove(u'&');
-        label.replace(QChar(0xE000), u'&');
-        if (!action->isSeparator() && action->isEnabled() && action->isVisible()
-            && label.contains(filter.trimmed(), Qt::CaseInsensitive)) {
-            m_searchMenu->addAction(action);
-            m_currentSearchActions << action;
-        }
+    if (m_searchWidget) {
+        m_searchWidget->setAvailableSize(availableSize);
     }
 }
 
@@ -240,14 +203,10 @@ void AppMenuModel::scheduleSearchRefresh()
     m_searchRefreshPending = true;
     QTimer::singleShot(0, this, [this] {
         m_searchRefreshPending = false;
-        if (m_indexingStatus) {
-            const bool indexing = m_importer && m_importer->isPrefetching();
-            const bool incomplete = m_importer && m_importer->hasPrefetchErrors();
-            m_indexingStatus->setText(indexing ? i18n("Indexing menus…") : i18n("Some menus could not be loaded"));
-            m_indexingStatus->setVisible(indexing || incomplete);
-        }
-        if (m_searchBar) {
-            insertSearchActionsIntoMenu(m_searchBar->text());
+        if (m_searchWidget) {
+            m_searchWidget->setIndexingState(m_importer && m_importer->isPrefetching(),
+                                            m_importer && m_importer->hasPrefetchErrors());
+            m_searchWidget->setMenuRoot(m_menuAvailable ? m_menu.data() : nullptr);
         }
     });
 }
@@ -279,35 +238,6 @@ QHash<int, QByteArray> AppMenuModel::roleNames() const
     roleNames[MenuRole] = QByteArrayLiteral("activeMenu");
     roleNames[ActionRole] = QByteArrayLiteral("activeActions");
     return roleNames;
-}
-
-QList<QAction *> AppMenuModel::flatActionList()
-{
-    QList<QAction *> ret;
-    if (!m_menuAvailable || !m_menu) {
-        return ret;
-    }
-    QSet<QMenu *> visited;
-    QSet<QAction *> seen;
-    std::function<void(QMenu *)> walk = [&](QMenu *menu) {
-        if (!menu || visited.contains(menu)) {
-            return;
-        }
-        visited.insert(menu);
-        for (auto *action : menu->actions()) {
-            if (!action->isVisible() || !action->isEnabled() || action->isSeparator()) {
-                continue;
-            }
-            if (action->menu()) {
-                walk(action->menu());
-            } else if (!seen.contains(action)) {
-                seen.insert(action);
-                ret << action;
-            }
-        }
-    };
-    walk(m_menu);
-    return ret;
 }
 
 QVariant AppMenuModel::data(const QModelIndex &index, int role) const
@@ -354,10 +284,7 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
     }
 
     // Keep the query while the same menu retains focus; clear only when its identity changes.
-    if (m_searchBar) {
-        m_searchBar->clear();
-    }
-    removeSearchActionsFromMenu();
+    clearSearch();
     if (m_searchMenu && m_searchMenu->isVisible()) {
         m_searchMenu->hide();
     }

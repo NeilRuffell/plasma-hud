@@ -18,7 +18,7 @@
 #include <Plasma/Containment>
 
 class QMenu;
-class QLineEdit;
+class HudSearchWidget;
 class QModelIndex;
 class QDBusServiceWatcher;
 class KDBusMenuImporter;
@@ -60,7 +60,7 @@ public:
 
     QRect screenGeometry() const;
     void setScreenGeometry(QRect geometry);
-    QList<QAction *> flatActionList();
+    void configureSearchPopup(const QSize &availableSize);
     bool isSearchAction(const QAction *action) const { return action && action == m_searchAction.data(); }
 
 Q_SIGNALS:
@@ -92,14 +92,11 @@ private:
     std::unique_ptr<QMenu> m_searchMenu;
     QPointer<QMenu> m_menu;
     QPointer<QAction> m_searchAction;
-    QList<QPointer<QAction>> m_currentSearchActions;
-    QPointer<QLineEdit> m_searchBar;
-    QPointer<QAction> m_indexingStatus;
+    QPointer<HudSearchWidget> m_searchWidget;
     bool m_searchRefreshPending = false;
     void scheduleSearchRefresh();
 
-    void removeSearchActionsFromMenu();
-    void insertSearchActionsIntoMenu(const QString &filter = QString());
+    void clearSearch();
 
     QDBusServiceWatcher *m_serviceWatcher;
     QString m_serviceName;

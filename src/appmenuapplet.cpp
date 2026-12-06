@@ -190,10 +190,12 @@ void AppMenuApplet::trigger(QQuickItem *ctx, int idx)
     // invalidates parent/child traversal and importer menuForId lookups.
     m_currentMenu = actionMenu;
     connect(actionMenu.data(), &QMenu::aboutToHide, this, &AppMenuApplet::onMenuAboutToHide, Qt::UniqueConnection);
-    const auto *model = qobject_cast<AppMenuModel *>(m_model.data());
+    auto *model = qobject_cast<AppMenuModel *>(m_model.data());
     const auto *action = m_model->index(idx, 0).data(AppMenuModel::ActionRole).value<QAction *>();
     const bool search = view() == FullView && model && model->isSearchAction(action);
-    if (!search && view() == FullView) {
+    if (search) {
+        model->configureSearchPopup(ctx->window()->screen()->availableGeometry().size());
+    } else if (view() == FullView) {
         actionMenu->installEventFilter(this);
     }
     QTimer::singleShot(0, ctx, [ctx = QPointer<QQuickItem>(ctx)] {

@@ -9,6 +9,8 @@ plasma_add_applet(io.github.neilruffell.plasmahud
     CPP_SOURCES
         appmenuapplet.cpp
         appmenumodel.cpp
+        hudsearchwidget.cpp
+        hudsearchwidget.h
     RESOURCES
         main.xml
     QML_ARGS DEPENDENCIES QtCore org.kde.plasma.core
