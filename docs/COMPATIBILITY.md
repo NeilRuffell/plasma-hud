@@ -22,3 +22,5 @@ Build the pinned candidate under the ignored `build/compatibility/gtk3/` directo
 
 - GIMP normal launch succeeds; replacing the stock GTK exporter through GTK_PATH (rather than loading both exporters) also succeeds and exposes menus. Search reported incomplete until manually opening submenus. Crash dump contains repeated GTK frames, consistent with recursive failure; exact function unconfirmed. Generic exporter substitution is the test configuration, not an application-specific workaround.
 - Search discovery correction: asynchronously prepare all reachable submenus using AboutToShow, opened, GetLayout and closed; keep the original menu hierarchy intact, coalesce in-flight refreshes, and refresh search on layout/property updates. Requires local build, automated fixture and runtime validation; exporters that expose actions only under unavailable application state cannot be indexed.
+
+- Local validation of `574a98879d2bfb2b843f943240e59bb18face829`: compilation PASS; CTest appstreamtest PASS (0.02 s), hud_lazy_menu PASS (0.11 s); 2/2 tests passed, 0 failures, total 0.13 s. Runtime completeness in real applications and exporter side effects remain unverified.
