@@ -18,7 +18,6 @@
 Q_LOGGING_CATEGORY(APPMENU_RUNNER, "krunner.appmenu")
 
 #include <xcb/xcb.h>
-#include <xcb/xcb_atom.h>
 
 K_PLUGIN_CLASS_WITH_JSON(AppMenuRunner, "metadata.json")
 
