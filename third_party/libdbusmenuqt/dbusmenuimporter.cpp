@@ -82,6 +82,7 @@ public:
     QTimer m_prefetchTimer;
     bool m_prefetchEnabled = false;
     bool m_prefetchBusy = false;
+    bool m_prefetchErrors = false;
     int m_preparingId = -1;
 
     void refresh(int id, bool prefetch = false)
@@ -384,6 +385,11 @@ bool DBusMenuImporter::isPrefetching() const
     return d->m_prefetchBusy;
 }
 
+bool DBusMenuImporter::hasPrefetchErrors() const
+{
+    return d->m_prefetchErrors;
+}
+
 void DBusMenuImporter::prepareNextMenu()
 {
     // Traverse only reachable menus. IDs are scoped to this importer.
@@ -495,6 +501,10 @@ void DBusMenuImporter::slotGetLayoutFinished(QDBusPendingCallWatcher *watcher)
 
     QDBusPendingReply<uint, DBusMenuLayoutItem> reply = *watcher;
     if (!reply.isValid()) {
+        if (prefetch) {
+            d->m_prefetchErrors = true;
+            Q_EMIT prefetchStateChanged();
+        }
         qDebug(DBUSMENUQT) << reply.error().message();
         if (menu) {
             Q_EMIT menuUpdated(menu);

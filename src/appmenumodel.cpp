@@ -241,7 +241,10 @@ void AppMenuModel::scheduleSearchRefresh()
     QTimer::singleShot(0, this, [this] {
         m_searchRefreshPending = false;
         if (m_indexingStatus) {
-            m_indexingStatus->setVisible(m_importer && m_importer->isPrefetching());
+            const bool indexing = m_importer && m_importer->isPrefetching();
+            const bool incomplete = m_importer && m_importer->hasPrefetchErrors();
+            m_indexingStatus->setText(indexing ? i18n("Indexing menus…") : i18n("Some menus could not be loaded"));
+            m_indexingStatus->setVisible(indexing || incomplete);
         }
         if (m_searchBar) {
             insertSearchActionsIntoMenu(m_searchBar->text());
@@ -375,6 +378,7 @@ void AppMenuModel::updateApplicationMenu(const QString &serviceName, const QStri
         m_serviceWatcher->setWatchedServices(QStringList({m_serviceName}));
 
         m_importer = std::make_unique<KDBusMenuImporter>(serviceName, menuObjectPath);
+        QMetaObject::invokeMethod(m_importer.get(), "updateMenu", Qt::QueuedConnection);
         connect(m_importer.get(), &DBusMenuImporter::searchContentsChanged, this, &AppMenuModel::scheduleSearchRefresh);
         connect(m_importer.get(), &DBusMenuImporter::prefetchStateChanged, this, &AppMenuModel::scheduleSearchRefresh);
 

@@ -18,3 +18,18 @@ find_package(Plasma 6.5 REQUIRED)
 find_package(LibTaskManager REQUIRED CONFIG)
 add_subdirectory(third_party/libdbusmenuqt)
 add_subdirectory(src)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_executable(hud_lazy_menu_test tests/lazy_menu_test.cpp)
+        target_link_libraries(hud_lazy_menu_test PRIVATE dbusmenuqt Qt6::Widgets Qt6::DBus)
+        add_test(NAME hud_lazy_menu
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} --
+                ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:hud_lazy_menu_test>)
+        set_tests_properties(hud_lazy_menu PROPERTIES TIMEOUT 30)
+    else()
+        message(WARNING "dbus-run-session unavailable; lazy-menu regression test not registered")
+    endif()
+endif()

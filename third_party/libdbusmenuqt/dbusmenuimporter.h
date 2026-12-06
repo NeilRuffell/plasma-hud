@@ -35,6 +35,7 @@ public:
     // Asynchronously prepare every reachable submenu, including lazy exporters.
     void prefetchMenuTree();
     bool isPrefetching() const;
+    bool hasPrefetchErrors() const;
 
     /**
      * The menu created from listening to the DBusMenuExporter over DBus
