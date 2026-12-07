@@ -55,4 +55,4 @@ Check global menu, search and the counter. GTK4 local popovers and applications
 with no exported menu model may require a separate generic accessibility
 provider, with separate semantics; no universal coverage established.
 
-No GTK4 compatibility code installed into the session yet.
+Native GTK4 exported-menubar support has passed live fixture and persistent login validation on KWin 6.7.5. See kwin-probe/README.md. Real application coverage remains under investigation.
