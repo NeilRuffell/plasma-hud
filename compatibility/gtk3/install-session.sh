@@ -27,8 +27,9 @@ case "${GTK_MODULES:-}:${GTK3_MODULES:-}" in
 esac
 modules="$root/gtk-path/$version/$host/modules"
 schemas="$root/glib-2.0/schemas"
-install -d "$modules" "$schemas" "$envdir"
+install -d "$modules" "$schemas" "$envdir" "$root/gtk-path/modules"
 install -m 755 "$build/libappmenu-gtk-module-wayland.so" "$modules/libappmenu-gtk-module.so"
+ln -sfn "../$version/$host/modules/libappmenu-gtk-module.so" "$root/gtk-path/modules/libappmenu-gtk-module.so"
 install -m 644 "$build/schemas/org.appmenu.gtk-module.wayland.gschema.xml" "$schemas/"
 glib-compile-schemas --strict "$schemas"
 install -m 644 "$here/plasma-hud-gtk3.sh" "$envfile"

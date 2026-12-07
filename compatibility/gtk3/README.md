@@ -34,7 +34,7 @@ timeout as success.
 
 ## Deployment policy
 
-The patched module has passed automated regression and user-reported XWayland testing. Native Wayland testing of this exact patched build and persistent session activation remain pending.
+The patched module has passed automated regression and user-reported XWayland testing. The exact patched build also works under native Wayland with explicit activation. Persistent session activation remains pending.
 
 Run from the repository root:
 
@@ -46,9 +46,9 @@ sh compatibility/gtk3/install-session.sh
 Log out and back in. Launch applications normally; no forced backend. The
 installer copies the binary to a GTK3 ABI/host-specific module lookup directory
 under the user's data directory, using the existing module name. Plasma's
-pre-startup script prepends that path, adds the GTK3-only module name and adds
+pre-startup script prepends that path, adds the verified GTK_MODULES entry (removing the previous managed GTK3_MODULES entry) and adds
 the private schema data directory. Existing search paths and module lists are
-preserved. No distribution-owned files are modified. Do not enable the upstream
+preserved. GTK_MODULES also affects GTK2 module lookup; GTK2 compatibility is not validated. No distribution-owned files are modified. Do not enable the upstream
 profile/service in parallel or use absolute paths for another exporter.
 
 To disable, remove the managed environment script and log out and back in:
