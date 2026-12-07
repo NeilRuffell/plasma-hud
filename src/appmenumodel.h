@@ -101,6 +101,9 @@ private:
     QDBusServiceWatcher *m_serviceWatcher;
     QString m_serviceName;
     QString m_menuObjectPath;
+    QString m_gtkWindowUuid;
+    quint64 m_gtkLookupGeneration = 0;
+    bool m_gtkLookupPending = false;
 
     std::unique_ptr<KDBusMenuImporter> m_importer;
 };

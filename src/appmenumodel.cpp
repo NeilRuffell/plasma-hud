@@ -7,6 +7,7 @@
 
 #include "appmenumodel.h"
 #include "hudsearchwidget.h"
+#include "gtkmenuendpoint.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -51,7 +52,8 @@ AppMenuModel::AppMenuModel(QObject *parent)
                 Q_UNUSED(topLeft)
                 Q_UNUSED(bottomRight)
                 if (roles.contains(TaskManager::AbstractTasksModel::ApplicationMenuObjectPath)
-                    || roles.contains(TaskManager::AbstractTasksModel::ApplicationMenuServiceName) || roles.isEmpty()) {
+                    || roles.contains(TaskManager::AbstractTasksModel::ApplicationMenuServiceName)
+                    || roles.contains(TaskManager::AbstractTasksModel::WinIdList) || roles.isEmpty()) {
                     onActiveWindowChanged();
                 }
             });
@@ -66,8 +68,6 @@ AppMenuModel::AppMenuModel(QObject *parent)
             QMetaObject::invokeMethod(this, "update", Qt::QueuedConnection);
         }
     });
-
-    onActiveWindowChanged();
 
     m_serviceWatcher->setConnection(QDBusConnection::sessionBus());
     // if our current DBus connection gets lost, close the menu
@@ -112,7 +112,16 @@ AppMenuModel::AppMenuModel(QObject *parent)
                 }
             });
         });
+        auto *fallbackTimer = new QTimer(this);
+        fallbackTimer->setInterval(500);
+        connect(fallbackTimer, &QTimer::timeout, this, [this] {
+            if (!m_gtkWindowUuid.isEmpty())
+                onActiveWindowChanged();
+        });
+        fallbackTimer->start();
+        connect(this, &AppMenuModel::containmentStatusChanged, this, &AppMenuModel::onActiveWindowChanged);
     }
+    onActiveWindowChanged();
 }
 
 AppMenuModel::~AppMenuModel() = default;
@@ -229,7 +238,41 @@ void AppMenuModel::onActiveWindowChanged()
     const QModelIndex activeTaskIndex = m_tasksModel->activeTask();
     const QString objectPath = m_tasksModel->data(activeTaskIndex, TaskManager::AbstractTasksModel::ApplicationMenuObjectPath).toString();
     const QString serviceName = m_tasksModel->data(activeTaskIndex, TaskManager::AbstractTasksModel::ApplicationMenuServiceName).toString();
-    updateApplicationMenu(serviceName, objectPath);
+    // The existing KDE endpoint always wins. Native GTK shell fallback is
+    // available only on Wayland and only for a single actual task UUID.
+    QString uuid;
+    if (KWindowSystem::isPlatformWayland() && (serviceName.isEmpty() || objectPath.isEmpty())) {
+        const auto ids = m_tasksModel->data(activeTaskIndex, TaskManager::AbstractTasksModel::WinIdList).toList();
+        if (ids.size() == 1) {
+            const QUuid id(ids.constFirst().toString());
+            if (!id.isNull())
+                uuid = id.toString(QUuid::WithoutBraces);
+        }
+    }
+    if (uuid != m_gtkWindowUuid) {
+        m_gtkWindowUuid = uuid;
+        ++m_gtkLookupGeneration;
+        m_gtkLookupPending = false;
+        // Do not retain the old application's menu during a pending lookup.
+        if (!uuid.isEmpty())
+            updateApplicationMenu({}, {});
+    }
+    if (uuid.isEmpty()) {
+        updateApplicationMenu(serviceName, objectPath);
+        return;
+    }
+    if (m_gtkLookupPending)
+        return;
+    m_gtkLookupPending = true;
+    const auto generation = m_gtkLookupGeneration;
+    GtkMenuEndpoint::resolve(uuid, this, [this, generation](GtkMenuEndpoint::Address address) {
+        if (generation != m_gtkLookupGeneration)
+            return;
+        m_gtkLookupPending = false;
+        if (m_containmentStatus == Plasma::Types::AcceptingInputStatus)
+            return;
+        updateApplicationMenu(address.service, address.path);
+    });
 }
 
 QHash<int, QByteArray> AppMenuModel::roleNames() const

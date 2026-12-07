@@ -36,20 +36,19 @@ int main(int argc, char **argv)
     const auto args = app.arguments();
     if (args.size() != 2)
         return 64;
-    const auto service = GtkMenuEndpoint::workerService(args.at(1));
-    if (service.isEmpty())
-        return 1;
-    auto request = QDBusMessage::createMethodCall(service,
-        QStringLiteral("/Converter"),
-        QStringLiteral("io.github.neilruffell.HudConverterTest.Control"),
-        QStringLiteral("MenuPath"));
-    QDBusReply<QString> reply(QDBusConnection::sessionBus().call(request, QDBus::Block, 2000));
-    if (!reply.isValid() || reply.value().isEmpty()) {
+    GtkMenuEndpoint::Address endpoint;
+    bool resolved = false;
+    GtkMenuEndpoint::resolve(args.at(1), &app, [&](GtkMenuEndpoint::Address address) {
+        endpoint = std::move(address);
+        resolved = true;
+    });
+    if (!waitFor([&] { return resolved; }, 3000) || !endpoint.valid() ||
+        !endpoint.service.startsWith(QLatin1Char(':'))) {
         qCritical() << "No ready converted menu for UUID" << args.at(1);
         return 2;
     }
-
-    DBusMenuImporter importer(service, reply.value());
+    // The same asynchronous resolver now used by the actual Plasma applet.
+    DBusMenuImporter importer(endpoint.service, endpoint.path);
     HudSearchWidget widget;
     widget.setAvailableSize(QSize(800, 600));
     widget.show();
