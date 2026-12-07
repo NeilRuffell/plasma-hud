@@ -102,15 +102,9 @@ else
 fi
 
 echo "=== KDE converter test ==="
-# Test harness only: consume exact verified endpoints logged by the compositor.
-line=$(grep -F 'plasma-hud GTK verified window:' "$tmp/kwin.log" | head -n 1)
-set -f
-set -- $line
-set +f
-[ "$#" -eq 13 ] && [ "$6" = bus ] && [ "$8" = menubar ] && [ "${10}" = window ] && [ "${12}" = application ] || {
-    echo "FAIL: unexpected verified endpoint format"; exit 1;
-}
-"$converter" --serve "$7" "$9" "${11}" "${13}" > "$tmp/converter.log" 2>&1 &
+# Obtain the actual window UUID through the structured compositor interface.
+uuid=$("$converter" --list)
+if ! printf '%s\n' "$uuid" | grep -Eq '^[0-9a-fA-F-]{36}
 converter_pid=$!
 i=0
 while ! grep -Fq CONVERTER_READY "$tmp/converter.log"; do
@@ -134,3 +128,50 @@ while ! grep -Fxq 'Command executions: 1' "$tmp/fixture.log"; do
     i=$((i+1)); sleep 0.1
 done
 echo "PASS: existing KDE converter exposed nested GTK4 menus and executed a command"
+ || [ "$(printf '%s\n' "$uuid" | wc -l)" -ne 1 ]; then
+    echo "FAIL: expected exactly one verified window UUID"; exit 1
+fi
+echo "Registry window: $uuid"
+"$converter" --serve "$uuid" > "$tmp/converter.log" 2>&1 &
+converter_pid=$!
+i=0
+while ! grep -Fq CONVERTER_READY "$tmp/converter.log"; do
+    if ! kill -0 "$converter_pid" 2>/dev/null || [ "$i" -ge 60 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: converter did not become ready"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+path=$(awk '/CONVERTER_READY/ {print $2; exit}' "$tmp/converter.log")
+if ! timeout -k 1s 12s "$converter" --verify "$path"; then
+    cat "$tmp/converter.log"
+    exit 1
+fi
+i=0
+while ! grep -Fxq 'Command executions: 1' "$tmp/fixture.log"; do
+    if [ "$i" -ge 40 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: fixture did not execute converted command"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+echo "PASS: existing KDE converter exposed nested GTK4 menus and executed a command"
+
+echo "=== Registry lifetime test ==="
+kill "$fixture_pid"
+wait "$fixture_pid" 2>/dev/null || :
+fixture_pid=
+i=0
+while :; do
+    remaining=$("$converter" --list) || {
+        echo "FAIL: registry stopped responding"; exit 1;
+    }
+    if [ -z "$remaining" ]; then
+        echo "PASS: closed GTK4 window removed from compositor registry"
+        break
+    fi
+    if [ "$i" -ge 30 ]; then
+        echo "FAIL: stale GTK4 window in registry: $remaining"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done

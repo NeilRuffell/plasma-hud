@@ -10,6 +10,10 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
+#include <QVariantMap>
+#include <QStringList>
+#include <QRegularExpression>
 #include <QHash>
 #include <utility>
 #include <QDebug>
@@ -21,9 +25,15 @@
 namespace {
 class Probe final : public KWin::Plugin
 {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "io.github.neilruffell.PlasmaHud.GtkMenus1")
 public:
     explicit Probe(wl_display *display)
     {
+        m_registered = QDBusConnection::sessionBus().registerObject(
+            QStringLiteral("/PlasmaHud/GtkMenus"), this, QDBusConnection::ExportScriptableSlots);
+        if (!m_registered)
+            return;
         m_global = wl_global_create(display, &gtk_shell1_interface, 1, this, bind);
         connect(KWin::waylandServer(), &KWin::WaylandServer::windowAdded, this,
                 [this](KWin::Window *) {
@@ -34,6 +44,8 @@ public:
 
     ~Probe() override
     {
+        if (m_registered)
+            QDBusConnection::sessionBus().unregisterObject(QStringLiteral("/PlasmaHud/GtkMenus"));
         if (m_global)
             wl_global_destroy(m_global);
         while (!m_resources.isEmpty())
@@ -50,10 +62,66 @@ private:
         bool verified = false;
         QString bus;
         QString menubar;
+        QString appMenu;
         QString windowPath;
         QString applicationPath;
         QUuid reportedWindow;
+        QDBusServiceWatcher *serviceWatcher = nullptr;
     };
+
+    static QUuid resolvedWindow(const SurfaceState *state)
+    {
+        if (!state->verified || !state->surface)
+            return {};
+        auto *window = KWin::waylandServer()->findWindow(state->surface.data());
+        if (!window || window->surface() != state->surface.data())
+            return {};
+        return window->internalId();
+    }
+
+public Q_SLOTS:
+    Q_SCRIPTABLE QStringList Windows() const
+    {
+        QStringList ids;
+        for (const auto *state : m_surfaces) {
+            const auto id = resolvedWindow(state);
+            if (!id.isNull()) {
+                const auto text = id.toString(QUuid::WithoutBraces);
+                if (!ids.contains(text))
+                    ids.append(text);
+            }
+        }
+        ids.sort();
+        return ids;
+    }
+
+    Q_SCRIPTABLE QVariantMap Endpoint(const QString &uuid) const
+    {
+        const QUuid id(uuid);
+        if (id.isNull())
+            return {};
+        QVariantMap result;
+        for (const auto *state : m_surfaces) {
+            if (resolvedWindow(state) != id)
+                continue;
+            // Reject ambiguous claims rather than selecting an arbitrary resource.
+            if (!result.isEmpty())
+                return {};
+            result = {{QStringLiteral("bus"), state->bus},
+                      {QStringLiteral("menubar"), state->menubar},
+                      {QStringLiteral("appmenu"), state->appMenu},
+                      {QStringLiteral("window"), state->windowPath},
+                      {QStringLiteral("application"), state->applicationPath}};
+        }
+        return result;
+    }
+
+private:
+    static bool validPath(const QString &path)
+    {
+        static const QRegularExpression syntax(QStringLiteral("^/(?:[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)*)?$"));
+        return path.isEmpty() || syntax.match(path).hasMatch();
+    }
 
     static void reportAssociation(SurfaceState *state)
     {
@@ -73,16 +141,32 @@ private:
 
     void verifyEndpoint(wl_resource *resource, SurfaceState *state)
     {
+        delete state->serviceWatcher;
+        state->serviceWatcher = nullptr;
         state->verified = false;
         state->reportedWindow = {};
         const auto revision = ++m_revision;
         state->revision = revision;
         if (!state->surface || !state->surface->client() ||
-            !state->bus.startsWith(QLatin1Char(':')) || state->menubar.isEmpty())
+            !state->bus.startsWith(QLatin1Char(':')) ||
+            (state->menubar.isEmpty() && state->appMenu.isEmpty()) ||
+            !validPath(state->menubar) || !validPath(state->appMenu) ||
+            !validPath(state->windowPath) || !validPath(state->applicationPath))
             return;
         const auto clientPid = state->surface->client()->processId();
         if (clientPid <= 0)
             return;
+        state->serviceWatcher = new QDBusServiceWatcher(state->bus, QDBusConnection::sessionBus(),
+            QDBusServiceWatcher::WatchForUnregistration, this);
+        connect(state->serviceWatcher, &QDBusServiceWatcher::serviceUnregistered, this,
+                [this, resource, revision](const QString &) {
+            auto *current = m_surfaces.value(resource, nullptr);
+            if (!current || current->revision != revision)
+                return;
+            current->verified = false;
+            current->reportedWindow = {};
+            current->revision = ++m_revision;
+        });
         auto message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
             QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
             QStringLiteral("GetConnectionUnixProcessID"));
@@ -140,12 +224,13 @@ private:
             auto *state = static_cast<SurfaceState *>(wl_resource_get_user_data(r));
             state->owner->m_resources.remove(r);
             state->owner->m_surfaces.remove(r);
+            delete state->serviceWatcher;
             delete state;
         });
     }
 
     static void properties(wl_client *, wl_resource *resource, const char *,
-                           const char *, const char *menubar, const char *windowPath,
+                           const char *appMenu, const char *menubar, const char *windowPath,
                            const char *applicationPath, const char *bus)
     {
         auto *state = static_cast<SurfaceState *>(wl_resource_get_user_data(resource));
@@ -161,6 +246,7 @@ private:
                           << "application" << QString::fromUtf8(applicationPath);
         state->bus = QString::fromUtf8(bus);
         state->menubar = QString::fromUtf8(menubar);
+        state->appMenu = QString::fromUtf8(appMenu);
         state->windowPath = QString::fromUtf8(windowPath);
         state->applicationPath = QString::fromUtf8(applicationPath);
         state->owner->verifyEndpoint(resource, state);
@@ -173,6 +259,7 @@ private:
 
     static constexpr struct gtk_shell1_interface shellHandlers = {getSurface, startup, bell};
     static constexpr struct gtk_surface1_interface surfaceHandlers = {properties, modal, modal, present};
+    bool m_registered = false;
     wl_global *m_global = nullptr;
     QSet<wl_resource *> m_resources;
     QHash<wl_resource *, SurfaceState *> m_surfaces;
