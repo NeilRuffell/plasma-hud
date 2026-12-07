@@ -20,6 +20,8 @@ pin=1e7a12e838e7b6a41d0b64297b575ca953efe24a
 git -C "$base/source" worktree add --detach "$base/patched-source" "$pin"
 git -C "$base/patched-source" apply --check "$PWD/compatibility/gtk3/no-application-exceptions.patch"
 git -C "$base/patched-source" apply "$PWD/compatibility/gtk3/no-application-exceptions.patch"
+git -C "$base/patched-source" apply --check "$PWD/compatibility/gtk3/test-runner.patch"
+git -C "$base/patched-source" apply "$PWD/compatibility/gtk3/test-runner.patch"
 cmake -S "$base/patched-source" -B "$base/patched-build" -DBUILD_TESTS=ON
 cmake --build "$base/patched-build" -j"$(nproc)"
 ctest --test-dir "$base/patched-build" --output-on-failure
