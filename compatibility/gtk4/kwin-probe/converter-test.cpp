@@ -137,6 +137,8 @@ int main(int argc, char **argv)
         return 0;
     }
     if (args.size() == 2 && args.at(1) == QStringLiteral("--manage")) {
+        if (!QDBusConnection::sessionBus().registerService(QStringLiteral("io.github.neilruffell.HudConverterTest.Supervisor")))
+            return 1;
         Supervisor supervisor(&app);
         return app.exec();
     }
