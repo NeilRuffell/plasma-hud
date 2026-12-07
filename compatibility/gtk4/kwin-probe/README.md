@@ -21,7 +21,7 @@ rather than introduce app-specific paths or names.
 
 Build with matching KWin development headers:
 ```sh
-sudo apt install kwin-dev libwayland-dev libwayland-bin
+sudo apt install kwin-dev libwayland-dev libwayland-bin libdrm-dev
 cmake -S compatibility/gtk4/kwin-probe -B build/compatibility/gtk4/kwin-probe
 cmake --build build/compatibility/gtk4/kwin-probe -j"$(nproc)"
 ```

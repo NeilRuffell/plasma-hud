@@ -4,8 +4,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(QT_MAJOR_VERSION 6)
+# KWin's exported target links Qt Widgets and DBus, but its package config
+# does not explicitly discover both components.
+find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui Quick Widgets)
 find_package(KWin 6.7.5 EXACT REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
