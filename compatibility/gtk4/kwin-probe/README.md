@@ -31,3 +31,7 @@ not the host session. The extension must be rebuilt against each new KWin
 release. GTK shell v1 protocol layout referenced from
 https://github.com/GNOME/gtk/blob/main/gdk/wayland/protocol/gtk-shell.xml;
 KWin API referenced from https://github.com/KDE/kwin/tree/v6.7.5/src.
+
+## Isolated runtime test
+
+After both fixture and probe build successfully, run `sh compatibility/gtk4/kwin-probe/test-probe.sh`. The harness stages the plugin in a temporary Qt plugin search directory, enables it only in temporary kwinrc, starts KWin with a virtual output and a private runtime directory and D-Bus session, and checks whether GTK sends menu metadata. No installation into the host compositor. Non-menu GTK shell operations remain no-ops, and the probe does not implement actual menu integration.

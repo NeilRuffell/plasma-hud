@@ -53,3 +53,5 @@ GTK4 standard GMenuModel/GAction D-Bus exports verified from GTK source; native 
 - GTK4 fixture under forced XWayland: user confirms global menus present and search functions. Separate command execution confirmation not supplied. Existing Plasma X11-oriented menu infrastructure is sufficient for this fixture. Native Wayland association remains outstanding.
 
 - Wayland trace confirms KWin advertises org_kde_kwin_appmenu_manager v2, no gtk_shell1 global. Matching kwin-dev 6.7.5 available in Ubuntu repositories. KWin exports binary plugin API and Wayland display/surface interfaces, but Window menu-address setters are protected. Added disabled-by-default build-only GTK shell v1 metadata probe; no live installation, no menu capability, no command invocation or window mutation. Build and nested-compositor test pending. Production protocol integration, endpoint authentication and converter wiring remain unresolved.
+
+- Probe compile PASS reported after adding libdrm-dev and explicitly finding Qt DBus/Widgets (commit 56bc18e). Added isolated virtual compositor harness. Runtime metadata receipt remains pending; no host compositor changes.
