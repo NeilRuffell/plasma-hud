@@ -57,8 +57,8 @@ GMenuActionMap Actions::getAll() const
 
 void Actions::trigger(const QString &name, const QVariant &target, uint timestamp)
 {
-    if (!m_actions.contains(name)) {
-        qCWarning(DBUSMENUPROXY) << "Cannot invoke action" << name << "which doesn't exist";
+    if (!m_actions.contains(name) || !m_actions.value(name).enabled) {
+        qCWarning(DBUSMENUPROXY) << "Cannot invoke action" << name << "which is missing or disabled";
         return;
     }
 

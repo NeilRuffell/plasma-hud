@@ -101,7 +101,7 @@ static QString menuPath(const QString &uuid)
     return reply.isValid() ? reply.value() : QString{};
 }
 
-static std::optional<int> findChild(const QString &destination, const QString &path, int parent, const QString &label)
+static std::optional<int> findChild(const QString &destination, const QString &path, int parent, const QString &label, bool enabledOnly = true)
 {
     auto msg = QDBusMessage::createMethodCall(destination, path, iface, QStringLiteral("GetLayout"));
     msg << parent << 1 << QStringList{};
@@ -114,7 +114,7 @@ static std::optional<int> findChild(const QString &destination, const QString &p
     for (const auto &item : layout.children) {
         qInfo().noquote() << "Converted item" << item.id << item.properties.value(QStringLiteral("label")).toString();
         if (item.properties.value(QStringLiteral("label")).toString() == label &&
-            item.properties.value(QStringLiteral("enabled"), true).toBool())
+            (!enabledOnly || item.properties.value(QStringLiteral("enabled"), true).toBool()))
             return item.id;
     }
     return {};
@@ -181,6 +181,25 @@ int main(int argc, char **argv)
         if (path.isEmpty())
             return 8;
         QTextStream(stdout) << path << Qt::endl;
+        return 0;
+    }
+    if (args.size() == 3 && args.at(1) == QStringLiteral("--negative")) {
+        const auto destination = workerService(args.at(2));
+        const auto path = menuPath(args.at(2));
+        if (path.isEmpty()) return 8;
+        const auto tools = findChild(destination, path, 0, QStringLiteral("Tools"));
+        if (!tools) return 2;
+        const auto nested = findChild(destination, path, *tools, QStringLiteral("Nested"));
+        if (!nested) return 3;
+        const auto disabled = findChild(destination, path, *nested, QStringLiteral("Disabled fixture command"), false);
+        if (!disabled) return 4;
+        for (int id : {0, -1, 2000000, 2000999, *disabled}) {
+            auto event = QDBusMessage::createMethodCall(destination, path, iface, QStringLiteral("Event"));
+            event << id << QStringLiteral("clicked") << QVariant::fromValue(QDBusVariant(QVariant(0))) << uint(0);
+            if (!QDBusConnection::sessionBus().send(event)) return 5;
+        }
+        // Round trip on the same connection ensures the worker is still alive.
+        if (menuPath(args.at(2)).isEmpty()) return 8;
         return 0;
     }
     if (args.size() == 3 && (args.at(1) == QStringLiteral("--verify") ||

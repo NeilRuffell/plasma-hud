@@ -75,6 +75,7 @@ void Window::init()
         connect(m_applicationActions, &Actions::actionsChanged, this, [this](const QStringList &dirtyActions) {
             onActionsChanged(dirtyActions, s_applicationActionsPrefix);
         });
+        connect(m_applicationActions, &Actions::failedToLoad, this, &Window::initMenu);
         connect(m_applicationActions, &Actions::loaded, this, [this] {
             if (m_menuInited) {
                 onActionsChanged(m_applicationActions->getAll().keys(), s_applicationActionsPrefix);
@@ -90,6 +91,7 @@ void Window::init()
         connect(m_unityActions, &Actions::actionsChanged, this, [this](const QStringList &dirtyActions) {
             onActionsChanged(dirtyActions, s_unityActionsPrefix);
         });
+        connect(m_unityActions, &Actions::failedToLoad, this, &Window::initMenu);
         connect(m_unityActions, &Actions::loaded, this, [this] {
             if (m_menuInited) {
                 onActionsChanged(m_unityActions->getAll().keys(), s_unityActionsPrefix);
@@ -105,6 +107,7 @@ void Window::init()
         connect(m_windowActions, &Actions::actionsChanged, this, [this](const QStringList &dirtyActions) {
             onActionsChanged(dirtyActions, s_windowActionsPrefix);
         });
+        connect(m_windowActions, &Actions::failedToLoad, this, &Window::initMenu);
         connect(m_windowActions, &Actions::loaded, this, [this] {
             if (m_menuInited) {
                 onActionsChanged(m_windowActions->getAll().keys(), s_windowActionsPrefix);
@@ -256,7 +259,11 @@ void Window::onMenuSubscribed(uint id)
                 auto reply = pendingReply.createReply();
 
                 DBusMenuLayoutItem item;
-                uint revision = GetLayout(Utils::treeStructureToInt(id, 0, 0), 0, {}, item);
+                item.id = Utils::treeStructureToInt(id, 0, 0);
+                // Failed Start must not initiate another delayed request here.
+                uint revision = 1;
+                if (m_currentMenu && sender() == m_currentMenu && m_currentMenu->hasSubscription(id))
+                    revision = GetLayout(item.id, 0, {}, item);
 
                 reply << revision << QVariant::fromValue(std::move(item));
 
@@ -382,7 +389,7 @@ void Window::Event(int id, const QString &eventId, const QDBusVariant &data, uin
 {
     Q_UNUSED(data);
 
-    if (!m_currentMenu) {
+    if (!m_currentMenu || id <= 0) {
         return;
     }
 
@@ -392,7 +399,10 @@ void Window::Event(int id, const QString &eventId, const QDBusVariant &data, uin
         const QVariantMap item = m_currentMenu->getItem(id);
         const QString action = item.value(QStringLiteral("action")).toString();
         const QVariant target = item.value(QStringLiteral("target"));
-        if (!action.isEmpty()) {
+        const auto properties = gMenuToDBusMenuProperties(item);
+        if (!action.isEmpty() && !item.contains(QStringLiteral(":submenu")) &&
+            properties.value(QStringLiteral("enabled")).toBool() &&
+            properties.value(QStringLiteral("visible")).toBool()) {
             triggerAction(action, target, timestamp);
         }
     }
@@ -408,6 +418,9 @@ DBusMenuItemList Window::GetGroupProperties(const QList<int> &ids, const QString
 uint Window::GetLayout(int parentId, int recursionDepth, const QStringList &propertyNames, DBusMenuLayoutItem &dbusItem)
 {
     // TODO recursionDepth
+    dbusItem = {parentId, {}, {}};
+    if (parentId < 0)
+        return 1;
 
     int subscription;
     int sectionId;

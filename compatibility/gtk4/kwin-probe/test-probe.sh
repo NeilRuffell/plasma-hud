@@ -127,6 +127,14 @@ while ! "$converter" --path "$first" >/dev/null || ! "$converter" --path "$secon
     fi
     i=$((i+1)); sleep 0.1
 done
+echo "=== Invalid and disabled action test ==="
+"$converter" --negative "$first"
+"$converter" --negative "$second"
+sleep 0.5
+if grep -Eq 'Window [12]: Command executions: [1-9]' "$tmp/fixture.log"; then
+    echo "FAIL: invalid or disabled action executed"; exit 1
+fi
+echo "PASS: invalid and disabled action requests did not execute"
 echo "=== HUD recursive search test ==="
 QT_QPA_PLATFORM=offscreen "$search" "$first"
 QT_QPA_PLATFORM=offscreen "$search" "$second"

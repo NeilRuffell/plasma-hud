@@ -34,9 +34,10 @@ void Menu::cleanup()
 
 void Menu::start(uint id)
 {
-    if (m_subscriptions.contains(id)) {
+    if (m_subscriptions.contains(id) || m_pendingSubscriptions.contains(id)) {
         return;
     }
+    m_pendingSubscriptions.insert(id);
 
     // TODO watch service disappearing?
 
@@ -47,6 +48,7 @@ void Menu::start(uint id)
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *watcher) {
         QScopedPointer<QDBusPendingCallWatcher, QScopedPointerDeleteLater> watcherPtr(watcher);
 
+        m_pendingSubscriptions.remove(id);
         QDBusPendingReply<GMenuItemList> reply = *watcherPtr;
         if (reply.isError()) {
             qCWarning(DBUSMENUPROXY) << "Failed to start subscription to" << id << "on" << m_interface->service() << "at" << m_interface->path()
@@ -56,17 +58,13 @@ void Menu::start(uint id)
             const bool hadMenu = !m_menus.isEmpty();
 
             const auto menus = reply.value();
+            // Store each section once, in its own subscription group.
             for (const auto &menu : menus) {
-                m_menus[menu.id].append(menus);
+                if (menu.id == id)
+                    m_menus[id].append(menu);
             }
-
-            // LibreOffice on startup fails to give us some menus right away, we'll also subscribe in onMenuChanged() if necessary
-            if (menus.isEmpty()) {
-                qCWarning(DBUSMENUPROXY) << "Got an empty menu for" << id << "on" << m_interface->service() << "at" << m_interface->path();
-                return;
-            }
-
-            // TODO are we subscribed to all it returns or just to the ones we requested?
+            // An empty successful Start is still a subscription and must
+            // complete pending GetLayout requests.
             m_subscriptions.append(id);
 
             // do we have a menu now? let's tell everyone
@@ -92,9 +90,10 @@ void Menu::stop(const QList<uint> &ids)
             // remove all subscriptions that we unsubscribed from
             // TODO is there a nicer algorithm for that?
             // TODO remove all m_menus also?
-            m_subscriptions.erase(
-                std::remove_if(m_subscriptions.begin(), m_subscriptions.end(), std::bind(&QList<uint>::contains<uint>, m_subscriptions, std::placeholders::_1)),
-                m_subscriptions.end());
+            for (uint id : ids) {
+                m_subscriptions.removeAll(id);
+                m_menus.remove(id);
+            }
 
             if (m_subscriptions.isEmpty()) {
                 Q_EMIT menuDisappeared();
@@ -164,7 +163,7 @@ QVariantMap Menu::getItem(int subscription, int sectionId, int index) const
 
     const auto items = section.items;
 
-    if (items.count() < index) {
+    if (index <= 0 || items.count() < index) {
         qCWarning(DBUSMENUPROXY) << "Cannot get action" << subscription << sectionId << index << "which is out of bounds";
         return {};
     }
@@ -182,6 +181,11 @@ void Menu::onMenuChanged(const GMenuChangeList &changes)
 
     for (const auto &change : changes) {
         auto updateSection = [&](GMenuItem &section) {
+            const auto size = static_cast<quint64>(section.items.size());
+            if (change.changePosition > size || change.itemsToRemoveCount > size - change.changePosition) {
+                qCWarning(DBUSMENUPROXY) << "Ignoring out-of-bounds menu change";
+                return;
+            }
             // Check if the amount of inserted items is identical to the items to be removed,
             // just update the existing items and signal a change for that.
             // LibreOffice tends to do that e.g. to update its Undo menu entry
@@ -235,8 +239,9 @@ void Menu::onMenuChanged(const GMenuChangeList &changes)
         if (!sectionFound) {
             qCInfo(DBUSMENUPROXY) << "Creating new section" << change.menu << "in subscription" << change.subscription;
 
-            if (change.itemsToRemoveCount > 0) {
-                qCWarning(DBUSMENUPROXY) << "Menu change requested to remove items from a new (and as such empty) section";
+            if (change.itemsToRemoveCount > 0 || change.changePosition != 0) {
+                qCWarning(DBUSMENUPROXY) << "Ignoring invalid change for a new section";
+                continue;
             }
 
             GMenuItem newSection;
@@ -299,7 +304,7 @@ void Menu::actionsChanged(const QStringList &dirtyActions, const QString &prefix
 
             if (actionName == prefixedAction) {
                 dirtyItems.append(Utils::treeStructureToInt(subscription, section, index));
-                return false; // break
+                return true; // update every occurrence of the action
             }
 
             return true; // continue

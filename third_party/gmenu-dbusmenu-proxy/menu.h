@@ -7,6 +7,7 @@
 #pragma once
 
 #include <QList>
+#include <QSet>
 #include <QObject>
 #include <QString>
 
@@ -61,6 +62,7 @@ private:
     // QSet?
     QList<uint> m_subscriptions; // keeps track of which menu trees we're subscribed to
 
+    QSet<uint> m_pendingSubscriptions;
     QHash<uint, GMenuItemList> m_menus;
 
     QScopedPointer<OrgGtkMenusInterface, QScopedPointerDeleteLater> m_interface;

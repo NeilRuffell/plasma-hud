@@ -37,6 +37,11 @@ static void create_window(GtkApplication *app, unsigned int index)
     g_signal_connect_object(command, "activate", G_CALLBACK(invoke), label, 0);
     g_action_map_add_action(G_ACTION_MAP(window), G_ACTION(command));
     g_object_unref(command);
+    GSimpleAction *disabled = g_simple_action_new("disabled", NULL);
+    g_signal_connect_object(disabled, "activate", G_CALLBACK(invoke), label, 0);
+    g_simple_action_set_enabled(disabled, FALSE);
+    g_action_map_add_action(G_ACTION_MAP(window), G_ACTION(disabled));
+    g_object_unref(disabled);
 
     GSimpleAction *close = g_simple_action_new("close", NULL);
     g_signal_connect_object(close, "activate", G_CALLBACK(close_window), window, 0);
@@ -68,6 +73,7 @@ static void activate(GtkApplication *app, gpointer data)
     GMenu *nested = g_menu_new();
     g_menu_append(nested, "Execute fixture command", "win.execute");
     g_menu_append(nested, "Close fixture window", "win.close");
+    g_menu_append(nested, "Disabled fixture command", "win.disabled");
     g_menu_append_submenu(tools, "Nested", G_MENU_MODEL(nested));
     g_menu_append_submenu(root, "Tools", G_MENU_MODEL(tools));
     gtk_application_set_menubar(app, G_MENU_MODEL(root));
