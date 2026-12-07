@@ -1,0 +1,33 @@
+# Build-only KWin GTK shell protocol probe
+
+KWin 6.7.5 advertises org_kde_kwin_appmenu_manager version 2, but the actual
+session trace contains no gtk_shell1 global. GTK4 therefore cannot deliver its
+native Wayland menu metadata to KWin. This is independent of the working
+GTK3 exporter and XWayland converter.
+
+The binary plugin API is version-specific. The probe registers the v1
+gtk_shell1 protocol and logs metadata from a client's own wl_surface.
+It advertises no global menu capability and does not alter window state,
+register D-Bus endpoints, invoke actions, or hide menus. Other v1 shell
+requests are intentionally unimplemented no-ops; this is not a production
+shell implementation and must not be installed in the live compositor.
+
+KWin's Window menu-address setters are protected; do not use access hacks.
+Future design must use a supported association mechanism (or a reviewed
+upstream compositor change). Verify ownership of client-supplied D-Bus
+endpoints before exposing actions; handle surface lifetime, multiple windows,
+and conflicts with native KDE menu addresses. Reuse the KDE GMenu converter
+rather than introduce app-specific paths or names.
+
+Build with matching KWin development headers:
+```sh
+sudo apt install kwin-dev libwayland-dev libwayland-bin
+cmake -S compatibility/gtk4/kwin-probe -B build/compatibility/gtk4/kwin-probe
+cmake --build build/compatibility/gtk4/kwin-probe -j"$(nproc)"
+```
+
+No install rule is provided. Next test in an isolated nested compositor,
+not the host session. The extension must be rebuilt against each new KWin
+release. GTK shell v1 protocol layout referenced from
+https://github.com/GNOME/gtk/blob/main/gdk/wayland/protocol/gtk-shell.xml;
+KWin API referenced from https://github.com/KDE/kwin/tree/v6.7.5/src.

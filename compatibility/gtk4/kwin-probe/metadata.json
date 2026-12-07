@@ -1,0 +1,8 @@
+{
+  "KPlugin": {
+    "Id": "plasmahud_gtk_shell_probe",
+    "Name": "Plasma HUD GTK shell protocol probe",
+    "Description": "Experimental build-only GTK menu metadata receiver",
+    "EnabledByDefault": false
+  }
+}
