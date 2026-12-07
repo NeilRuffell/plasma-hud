@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Isolated test driver, not a production service.
+// Isolated multi-window converter test. Not yet a production service.
 #include "window.h"
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusReply>
-#include <QTextStream>
 #include <QDBusArgument>
 #include <QDBusVariant>
 #include <QDebug>
+#include <QHash>
+#include <QProcess>
 #include <QTimer>
+#include <QUuid>
+#include <QTextStream>
 #include <optional>
 
 static const QString service = QStringLiteral("io.github.neilruffell.HudConverterTest");
 static const QString iface = QStringLiteral("com.canonical.dbusmenu");
+static const QString control = QStringLiteral("io.github.neilruffell.HudConverterTest.Control");
+static const QString controlPath = QStringLiteral("/Converter");
 
 static QDBusMessage registryCall(const QString &method, const QString &uuid = {})
 {
@@ -24,9 +29,89 @@ static QDBusMessage registryCall(const QString &method, const QString &uuid = {}
     return QDBusConnection::sessionBus().call(msg, QDBus::Block, 2000);
 }
 
-static std::optional<int> findChild(const QString &path, int parent, const QString &label)
+static QString workerService(const QString &uuid)
 {
-    auto msg = QDBusMessage::createMethodCall(service, path, iface, QStringLiteral("GetLayout"));
+    const QUuid id(uuid);
+    if (id.isNull())
+        return {};
+    auto suffix = id.toString(QUuid::WithoutBraces);
+    suffix.replace(QLatin1Char('-'), QLatin1Char('_'));
+    return service + QStringLiteral(".Window_") + suffix;
+}
+
+class WorkerControl final : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "io.github.neilruffell.HudConverterTest.Control")
+public:
+    QString menuPath;
+public Q_SLOTS:
+    Q_SCRIPTABLE QString MenuPath() const { return menuPath; }
+};
+
+// Separate process and D-Bus connection per window deliberately preserve
+// independent GMenu subscriptions even when windows share a menu model.
+class Supervisor final : public QObject
+{
+public:
+    explicit Supervisor(QObject *parent) : QObject(parent)
+    {
+        connect(&timer, &QTimer::timeout, this, [this] { reconcile(); });
+        timer.start(400);
+    }
+    ~Supervisor() override
+    {
+        timer.stop();
+        for (auto *process : workers) {
+            process->kill();
+            process->waitForFinished(1000);
+        }
+    }
+private:
+    void reconcile()
+    {
+        QDBusReply<QStringList> reply(registryCall(QStringLiteral("Windows")));
+        const auto ids = reply.isValid() ? reply.value() : QStringList{};
+        // Fail closed if KWin or its registry disappears.
+        for (const auto &uuid : workers.keys()) {
+            auto *process = workers.value(uuid);
+            if (!ids.contains(uuid)) {
+                workers.remove(uuid);
+                process->kill();
+                process->waitForFinished(1000);
+                process->deleteLater();
+            } else if (process->state() == QProcess::NotRunning) {
+                workers.remove(uuid);
+                process->deleteLater();
+            }
+        }
+        for (const auto &uuid : ids) {
+            if (workers.contains(uuid) || workerService(uuid).isEmpty())
+                continue;
+            auto *process = new QProcess(this);
+            process->setProcessChannelMode(QProcess::ForwardedChannels);
+            workers.insert(uuid, process);
+            process->start(QCoreApplication::applicationFilePath(),
+                           {QStringLiteral("--serve"), uuid});
+        }
+    }
+    QTimer timer;
+    QHash<QString, QProcess *> workers;
+};
+
+static QString menuPath(const QString &uuid)
+{
+    const auto destination = workerService(uuid);
+    if (destination.isEmpty())
+        return {};
+    auto msg = QDBusMessage::createMethodCall(destination, controlPath, control, QStringLiteral("MenuPath"));
+    QDBusReply<QString> reply(QDBusConnection::sessionBus().call(msg, QDBus::Block, 1000));
+    return reply.isValid() ? reply.value() : QString{};
+}
+
+static std::optional<int> findChild(const QString &destination, const QString &path, int parent, const QString &label)
+{
+    auto msg = QDBusMessage::createMethodCall(destination, path, iface, QStringLiteral("GetLayout"));
     msg << parent << 1 << QStringList{};
     auto result = QDBusConnection::sessionBus().call(msg, QDBus::Block, 3000);
     if (result.type() != QDBusMessage::ReplyMessage || result.arguments().size() != 2) {
@@ -59,36 +144,68 @@ int main(int argc, char **argv)
             out << uuid << Qt::endl;
         return 0;
     }
+    if (args.size() == 2 && args.at(1) == QStringLiteral("--manage")) {
+        Supervisor supervisor(&app);
+        return app.exec();
+    }
     if (args.size() == 3 && args.at(1) == QStringLiteral("--serve")) {
-        QDBusReply<QVariantMap> reply(registryCall(QStringLiteral("Endpoint"), args.at(2)));
-        if (!reply.isValid() || reply.value().isEmpty()) {
-            qWarning() << "No verified endpoint for window" << args.at(2);
+        const auto uuid = args.at(2);
+        const auto destination = workerService(uuid);
+        QDBusReply<QVariantMap> reply(registryCall(QStringLiteral("Endpoint"), uuid));
+        if (destination.isEmpty() || !reply.isValid() || reply.value().isEmpty())
             return 7;
-        }
         const auto endpoint = reply.value();
-        if (!QDBusConnection::sessionBus().registerService(service))
+        auto bus = QDBusConnection::sessionBus();
+        if (!bus.registerService(destination))
             return 1;
         Window window(endpoint.value(QStringLiteral("bus")).toString());
         window.setMenuBarObjectPath(endpoint.value(QStringLiteral("menubar")).toString());
         window.setApplicationMenuObjectPath(endpoint.value(QStringLiteral("appmenu")).toString());
         window.setWindowObjectPath(endpoint.value(QStringLiteral("window")).toString());
         window.setApplicationObjectPath(endpoint.value(QStringLiteral("application")).toString());
-        QObject::connect(&window, &Window::requestWriteWindowProperties, &app, [&] {
-            qInfo().noquote() << "CONVERTER_READY" << window.proxyObjectPath();
+        WorkerControl status;
+        if (!bus.registerObject(controlPath, &status, QDBusConnection::ExportScriptableSlots))
+            return 1;
+        QObject::connect(&window, &Window::requestWriteWindowProperties, &status, [&] {
+            status.menuPath = window.proxyObjectPath();
         });
+        QObject::connect(&window, &Window::requestRemoveWindowProperties, &status, [&] {
+            status.menuPath.clear();
+        });
+        // Check for changed metadata as well as loss of the window. A worker
+        // exits rather than serving an endpoint that no longer matches.
+        QTimer guard;
+        QObject::connect(&guard, &QTimer::timeout, &app, [&] {
+            QDBusReply<QVariantMap> current(registryCall(QStringLiteral("Endpoint"), uuid));
+            if (!current.isValid() || current.value() != endpoint)
+                app.quit();
+        });
+        guard.start(400);
         window.init();
-        QTimer::singleShot(20000, &app, &QCoreApplication::quit);
         return app.exec();
     }
-    if (args.size() == 3 && args.at(1) == QStringLiteral("--verify")) {
-        const auto path = args.at(2);
-        const auto tools = findChild(path, 0, QStringLiteral("Tools"));
+    if (args.size() == 3 && args.at(1) == QStringLiteral("--path")) {
+        const auto path = menuPath(args.at(2));
+        if (path.isEmpty())
+            return 8;
+        QTextStream(stdout) << path << Qt::endl;
+        return 0;
+    }
+    if (args.size() == 3 && (args.at(1) == QStringLiteral("--verify") ||
+                             args.at(1) == QStringLiteral("--close"))) {
+        const auto destination = workerService(args.at(2));
+        const auto path = menuPath(args.at(2));
+        if (path.isEmpty())
+            return 8;
+        const auto tools = findChild(destination, path, 0, QStringLiteral("Tools"));
         if (!tools) return 2;
-        const auto nested = findChild(path, *tools, QStringLiteral("Nested"));
+        const auto nested = findChild(destination, path, *tools, QStringLiteral("Nested"));
         if (!nested) return 3;
-        const auto command = findChild(path, *nested, QStringLiteral("Execute fixture command"));
+        const auto label = args.at(1) == QStringLiteral("--close")
+            ? QStringLiteral("Close fixture window") : QStringLiteral("Execute fixture command");
+        const auto command = findChild(destination, path, *nested, label);
         if (!command) return 4;
-        auto event = QDBusMessage::createMethodCall(service, path, iface, QStringLiteral("Event"));
+        auto event = QDBusMessage::createMethodCall(destination, path, iface, QStringLiteral("Event"));
         event << *command << QStringLiteral("clicked")
               << QVariant::fromValue(QDBusVariant(QVariant(0))) << uint(0);
         if (!QDBusConnection::sessionBus().send(event))
@@ -98,3 +215,4 @@ int main(int argc, char **argv)
     }
     return 64;
 }
+#include "converter-test.moc"

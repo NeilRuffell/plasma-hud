@@ -30,7 +30,7 @@ if [ "${1:-}" != "--private-session" ]; then
         XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config" \
         XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" \
         QT_PLUGIN_PATH="$tmp/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}" \
-        timeout -k 5s 65s dbus-run-session --config-file="$here/test-bus.conf" -- \
+        timeout -k 5s 90s dbus-run-session --config-file="$here/test-bus.conf" -- \
         sh "$here/test-probe.sh" --private-session "$tmp"
     exit $?
 fi
@@ -77,7 +77,7 @@ sleep 2
 echo "=== Private compositor plugin state ==="
 busctl --user --timeout=3s get-property org.kde.KWin /Plugins org.kde.KWin.Plugins LoadedPlugins || :
 echo "=== GTK fixture protocol ==="
-env WAYLAND_DISPLAY=hud-probe GDK_BACKEND=wayland \
+env HUD_FIXTURE_WINDOWS=2 WAYLAND_DISPLAY=hud-probe GDK_BACKEND=wayland \
     WAYLAND_DEBUG=client "$fixture" > "$tmp/fixture.log" 2>&1 &
 fixture_pid=$!
 i=0
@@ -101,53 +101,78 @@ else
     exit 1
 fi
 
-echo "=== KDE converter test ==="
-# Obtain the actual window UUID through the structured compositor interface.
-uuid=$("$converter" --list)
-if ! printf '%s\n' "$uuid" | grep -Eq '^[0-9a-fA-F-]{36}$' || [ "$(printf '%s\n' "$uuid" | wc -l)" -ne 1 ]; then
-    echo "FAIL: expected exactly one verified window UUID"; exit 1
-fi
-echo "Registry window: $uuid"
-"$converter" --serve "$uuid" > "$tmp/converter.log" 2>&1 &
-converter_pid=$!
-i=0
-while ! grep -Fq CONVERTER_READY "$tmp/converter.log"; do
-    if ! kill -0 "$converter_pid" 2>/dev/null || [ "$i" -ge 60 ]; then
-        cat "$tmp/converter.log"
-        echo "FAIL: converter did not become ready"; exit 1
-    fi
-    i=$((i+1)); sleep 0.1
-done
-path=$(awk '/CONVERTER_READY/ {print $2; exit}' "$tmp/converter.log")
-if ! timeout -k 1s 12s "$converter" --verify "$path"; then
-    cat "$tmp/converter.log"
-    exit 1
-fi
-i=0
-while ! grep -Fxq 'Command executions: 1' "$tmp/fixture.log"; do
-    if [ "$i" -ge 40 ]; then
-        cat "$tmp/converter.log"
-        echo "FAIL: fixture did not execute converted command"; exit 1
-    fi
-    i=$((i+1)); sleep 0.1
-done
-echo "PASS: existing KDE converter exposed nested GTK4 menus and executed a command"
-
-echo "=== Registry lifetime test ==="
-kill "$fixture_pid"
-wait "$fixture_pid" 2>/dev/null || :
-fixture_pid=
+echo "=== Multi-window converter test ==="
 i=0
 while :; do
-    remaining=$("$converter" --list) || {
-        echo "FAIL: registry stopped responding"; exit 1;
-    }
-    if [ -z "$remaining" ]; then
-        echo "PASS: closed GTK4 window removed from compositor registry"
+    ids=$("$converter" --list)
+    if [ "$(printf '%s\n' "$ids" | grep -Ec '^[0-9a-fA-F-]{36}$')" -eq 2 ]; then
         break
     fi
-    if [ "$i" -ge 30 ]; then
-        echo "FAIL: stale GTK4 window in registry: $remaining"; exit 1
+    if [ "$i" -ge 50 ]; then
+        echo "FAIL: expected two verified window UUIDs"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+first=$(printf '%s\n' "$ids" | sed -n '1p')
+second=$(printf '%s\n' "$ids" | sed -n '2p')
+[ "$first" != "$second" ]
+"$converter" --manage > "$tmp/converter.log" 2>&1 &
+converter_pid=$!
+i=0
+while ! "$converter" --path "$first" >/dev/null || ! "$converter" --path "$second" >/dev/null; do
+    if ! kill -0 "$converter_pid" 2>/dev/null || [ "$i" -ge 50 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: workers did not become ready"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+"$converter" --verify "$first"
+"$converter" --verify "$second"
+i=0
+while ! grep -Fxq 'Window 1: Command executions: 1' "$tmp/fixture.log" ||
+      ! grep -Fxq 'Window 2: Command executions: 1' "$tmp/fixture.log"; do
+    if [ "$i" -ge 40 ]; then
+        cat "$tmp/converter.log"; tail -n 30 "$tmp/fixture.log"
+        echo "FAIL: commands were not routed independently"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+echo "PASS: two windows in the same GTK4 process received independent commands"
+
+echo "=== Converter lifetime test ==="
+"$converter" --close "$first"
+i=0
+while :; do
+    remaining=$("$converter" --list)
+    if [ "$remaining" = "$second" ] && ! "$converter" --path "$first" >/dev/null; then
+        break
+    fi
+    if [ "$i" -ge 40 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: closed window or converter remained registered"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+"$converter" --verify "$second"
+i=0
+while ! grep -Eq '^Window [12]: Command executions: 2$' "$tmp/fixture.log"; do
+    if [ "$i" -ge 40 ]; then
+        echo "FAIL: surviving window command not executed"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+echo "PASS: closed window converter retired; surviving converter still functional"
+"$converter" --close "$second"
+i=0
+while :; do
+    remaining=$("$converter" --list)
+    if [ -z "$remaining" ] && ! "$converter" --path "$second" >/dev/null; then
+        echo "PASS: all window converters retired"
+        break
+    fi
+    if [ "$i" -ge 40 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: final converter remained registered"; exit 1
     fi
     i=$((i+1)); sleep 0.1
 done
