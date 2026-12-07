@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Isolated multi-window converter test. Not yet a production service.
 #include "window.h"
+#include "gtkmenuendpoint.h"
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -15,7 +16,6 @@
 #include <QTextStream>
 #include <optional>
 
-static const QString service = QStringLiteral("io.github.neilruffell.HudConverterTest");
 static const QString iface = QStringLiteral("com.canonical.dbusmenu");
 static const QString control = QStringLiteral("io.github.neilruffell.HudConverterTest.Control");
 static const QString controlPath = QStringLiteral("/Converter");
@@ -29,15 +29,7 @@ static QDBusMessage registryCall(const QString &method, const QString &uuid = {}
     return QDBusConnection::sessionBus().call(msg, QDBus::Block, 2000);
 }
 
-static QString workerService(const QString &uuid)
-{
-    const QUuid id(uuid);
-    if (id.isNull())
-        return {};
-    auto suffix = id.toString(QUuid::WithoutBraces);
-    suffix.replace(QLatin1Char('-'), QLatin1Char('_'));
-    return service + QStringLiteral(".Window_") + suffix;
-}
+using GtkMenuEndpoint::workerService;
 
 class WorkerControl final : public QObject
 {

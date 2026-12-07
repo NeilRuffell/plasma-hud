@@ -8,8 +8,9 @@ base="$repo/build/compatibility/gtk4"
 plugin="$base/kwin-probe/libplasmahud_gtk_shell_probe.so"
 fixture="$base/menu-fixture"
 converter="$base/kwin-probe/hud_gtk4_converter_test"
+search="$base/kwin-probe/hud_gtk4_search_test"
 if [ "${1:-}" != "--private-session" ]; then
-    [ -r "$plugin" ] && [ -x "$fixture" ] && [ -x "$converter" ] || {
+    [ -r "$plugin" ] && [ -x "$fixture" ] && [ -x "$converter" ] && [ -x "$search" ] || {
         echo "Build the probe and GTK4 fixture first." >&2
         exit 1
     }
@@ -126,8 +127,9 @@ while ! "$converter" --path "$first" >/dev/null || ! "$converter" --path "$secon
     fi
     i=$((i+1)); sleep 0.1
 done
-"$converter" --verify "$first"
-"$converter" --verify "$second"
+echo "=== HUD recursive search test ==="
+QT_QPA_PLATFORM=offscreen "$search" "$first"
+QT_QPA_PLATFORM=offscreen "$search" "$second"
 i=0
 while ! grep -Fxq 'Window 1: Command executions: 1' "$tmp/fixture.log" ||
       ! grep -Fxq 'Window 2: Command executions: 1' "$tmp/fixture.log"; do
@@ -137,7 +139,7 @@ while ! grep -Fxq 'Window 1: Command executions: 1' "$tmp/fixture.log" ||
     fi
     i=$((i+1)); sleep 0.1
 done
-echo "PASS: two windows in the same GTK4 process received independent commands"
+echo "PASS: HUD search executed independent commands in two GTK4 windows"
 
 echo "=== Converter lifetime test ==="
 "$converter" --close "$first"

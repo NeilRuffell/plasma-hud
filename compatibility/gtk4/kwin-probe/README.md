@@ -53,3 +53,7 @@ The previous isolated converter test passed on commit 7afab7b: nested menu conve
 ## Multi-window lifecycle test
 
 Registry and single-window converter validation passed on 5a59d25. The isolated supervisor now starts a separate converter worker for each verified UUID, with independent D-Bus connections to avoid mixing shared GMenu subscriptions. Workers expose their ready menu path through D-Bus, exit when endpoint metadata changes or disappears, and are reconciled by the supervisor. The fixture opens two windows in the same process; the test invokes each window's action, closes one through its own converted menu, verifies the other still executes, and checks both workers retire. Polling and worker-per-window design are experimental; production integration must address supervision, resource bounds, stale action races and protocol completeness. Build/runtime pending.
+
+## HUD importer/search integration test
+
+Multi-window lifecycle validation passed on 06ec788: independent actions, removal of each converter and surviving-window execution all verified. Added a separate offscreen Qt test using the actual vendored HUD importer and temporary search widget, using verified worker endpoint naming shared with the converter. It searches the nested GTK4 fixture action, checks its breadcrumb and indexing completion, simulates Enter and requires fixture-side counters in both windows. No changes to the applet UI or deployment. Actual active-task fallback wiring and live deployment are still pending. Build/runtime pending.

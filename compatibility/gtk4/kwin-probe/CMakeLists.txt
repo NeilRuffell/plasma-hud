@@ -47,3 +47,15 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/converter-logging.cpp" "#include \"debug
 add_executable(hud_gtk4_converter_test ${converter_sources} "${CMAKE_CURRENT_BINARY_DIR}/converter-logging.cpp")
 target_include_directories(hud_gtk4_converter_test PRIVATE "${converter}" "${types}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(hud_gtk4_converter_test PRIVATE Qt6::Core Qt6::DBus Qt6::Gui)
+
+# Exercise the same recursive importer and search widget as the Plasma applet.
+# Separate binary avoids symbol conflicts with the converter's own D-Bus types.
+find_package(ECM 6.0 REQUIRED NO_MODULE)
+list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+include(ECMQtDeclareLoggingCategory)
+add_subdirectory("${types}" "${CMAKE_CURRENT_BINARY_DIR}/hud-importer")
+set(hud_src "${CMAKE_CURRENT_SOURCE_DIR}/../../../src")
+add_executable(hud_gtk4_search_test importer-search-test.cpp
+    "${hud_src}/hudsearchwidget.cpp" "${hud_src}/hudsearchwidget.h")
+target_include_directories(hud_gtk4_search_test PRIVATE "${hud_src}")
+target_link_libraries(hud_gtk4_search_test PRIVATE dbusmenuqt Qt6::Core Qt6::Widgets Qt6::DBus)
