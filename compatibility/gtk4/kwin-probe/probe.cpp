@@ -4,6 +4,14 @@
 #include <wayland_server.h>
 #include <wayland/display.h>
 #include <wayland/surface.h>
+#include <wayland/clientconnection.h>
+#include <window.h>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QHash>
+#include <utility>
 #include <QDebug>
 #include <QPointer>
 #include <QSet>
@@ -17,6 +25,11 @@ public:
     explicit Probe(wl_display *display)
     {
         m_global = wl_global_create(display, &gtk_shell1_interface, 1, this, bind);
+        connect(KWin::waylandServer(), &KWin::WaylandServer::windowAdded, this,
+                [this](KWin::Window *) {
+            for (auto *state : std::as_const(m_surfaces))
+                reportAssociation(state);
+        });
     }
 
     ~Probe() override
@@ -33,7 +46,62 @@ private:
     struct SurfaceState {
         Probe *owner;
         QPointer<KWin::SurfaceInterface> surface;
+        quint64 revision = 0;
+        bool verified = false;
+        QString bus;
+        QString menubar;
+        QString windowPath;
+        QString applicationPath;
+        QUuid reportedWindow;
     };
+
+    static void reportAssociation(SurfaceState *state)
+    {
+        if (!state->verified || !state->surface)
+            return;
+        auto *window = KWin::waylandServer()->findWindow(state->surface.data());
+        if (!window || window->surface() != state->surface.data())
+            return;
+        if (window->internalId().isNull() || window->internalId() == state->reportedWindow)
+            return;
+        state->reportedWindow = window->internalId();
+        qInfo().noquote() << "plasma-hud GTK verified window:"
+                          << state->reportedWindow.toString(QUuid::WithoutBraces)
+                          << "bus" << state->bus << "menubar" << state->menubar;
+    }
+
+    void verifyEndpoint(wl_resource *resource, SurfaceState *state)
+    {
+        state->verified = false;
+        state->reportedWindow = {};
+        const auto revision = ++m_revision;
+        state->revision = revision;
+        if (!state->surface || !state->surface->client() ||
+            !state->bus.startsWith(QLatin1Char(':')) || state->menubar.isEmpty())
+            return;
+        const auto clientPid = state->surface->client()->processId();
+        if (clientPid <= 0)
+            return;
+        auto message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+            QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
+            QStringLiteral("GetConnectionUnixProcessID"));
+        message << state->bus;
+        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, 2000), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this,
+                [this, resource, revision, clientPid](QDBusPendingCallWatcher *finished) {
+            QDBusPendingReply<uint> reply = *finished;
+            finished->deleteLater();
+            auto *current = m_surfaces.value(resource, nullptr);
+            if (!current || current->revision != revision || !current->surface)
+                return;
+            if (reply.isError() || reply.value() != static_cast<uint>(clientPid)) {
+                qWarning() << "plasma-hud GTK endpoint ownership not verified";
+                return;
+            }
+            current->verified = true;
+            reportAssociation(current);
+        });
+    }
 
     static void bind(wl_client *client, void *data, uint32_t version, uint32_t id)
     {
@@ -66,9 +134,11 @@ private:
         }
         auto *state = new SurfaceState{self, surface};
         self->m_resources.insert(resource);
+        self->m_surfaces.insert(resource, state);
         wl_resource_set_implementation(resource, &surfaceHandlers, state, [](wl_resource *r) {
             auto *state = static_cast<SurfaceState *>(wl_resource_get_user_data(r));
             state->owner->m_resources.remove(r);
+            state->owner->m_surfaces.remove(r);
             delete state;
         });
     }
@@ -88,6 +158,11 @@ private:
                           << "menubar" << QString::fromUtf8(menubar)
                           << "window" << QString::fromUtf8(windowPath)
                           << "application" << QString::fromUtf8(applicationPath);
+        state->bus = QString::fromUtf8(bus);
+        state->menubar = QString::fromUtf8(menubar);
+        state->windowPath = QString::fromUtf8(windowPath);
+        state->applicationPath = QString::fromUtf8(applicationPath);
+        state->owner->verifyEndpoint(resource, state);
     }
 
     static void startup(wl_client *, wl_resource *, const char *) {}
@@ -99,6 +174,8 @@ private:
     static constexpr struct gtk_surface1_interface surfaceHandlers = {properties, modal, modal, present};
     wl_global *m_global = nullptr;
     QSet<wl_resource *> m_resources;
+    QHash<wl_resource *, SurfaceState *> m_surfaces;
+    quint64 m_revision = 0;
 };
 }
 

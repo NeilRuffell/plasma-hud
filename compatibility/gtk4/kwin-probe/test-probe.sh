@@ -77,11 +77,12 @@ timeout -k 2s 8s env WAYLAND_DISPLAY=hud-probe GDK_BACKEND=wayland \
 grep -E 'gtk_shell1|gtk_surface1' "$tmp/fixture.log" || :
 echo "=== Compositor metadata ==="
 grep -F 'plasma-hud GTK shell metadata:' "$tmp/kwin.log" || :
+grep -F 'plasma-hud GTK verified window:' "$tmp/kwin.log" || :
 if grep -Fq 'plasma-hud GTK shell metadata:' "$tmp/kwin.log" &&
-    grep -Fq '/menus/menubar' "$tmp/kwin.log"; then
-    echo "PASS: native GTK4 metadata received on an isolated compositor surface"
+    grep -Eq 'plasma-hud GTK verified window: [0-9a-fA-F-]{36} bus :[0-9.]+ menubar .*/menus/menubar' "$tmp/kwin.log"; then
+    echo "PASS: GTK4 metadata received, endpoint process verified, and KWin window resolved"
 else
-    echo "FAIL: metadata not received"
+    echo "FAIL: metadata or verified window association missing"
     echo "=== Compositor log ==="
     tail -n 100 "$tmp/kwin.log"
     echo "=== Fixture log ==="
