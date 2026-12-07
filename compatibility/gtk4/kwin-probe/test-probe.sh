@@ -7,8 +7,9 @@ repo=$(CDPATH= cd -- "$here/../../.." && pwd)
 base="$repo/build/compatibility/gtk4"
 plugin="$base/kwin-probe/libplasmahud_gtk_shell_probe.so"
 fixture="$base/menu-fixture"
+converter="$base/kwin-probe/hud_gtk4_converter_test"
 if [ "${1:-}" != "--private-session" ]; then
-    [ -r "$plugin" ] && [ -x "$fixture" ] || {
+    [ -r "$plugin" ] && [ -x "$fixture" ] && [ -x "$converter" ] || {
         echo "Build the probe and GTK4 fixture first." >&2
         exit 1
     }
@@ -29,7 +30,7 @@ if [ "${1:-}" != "--private-session" ]; then
         XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config" \
         XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" \
         QT_PLUGIN_PATH="$tmp/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}" \
-        timeout -k 5s 40s dbus-run-session --config-file="$here/test-bus.conf" -- \
+        timeout -k 5s 65s dbus-run-session --config-file="$here/test-bus.conf" -- \
         sh "$here/test-probe.sh" --private-session "$tmp"
     exit $?
 fi
@@ -46,6 +47,10 @@ kwin_wayland --virtual --socket hud-probe --width 800 --height 600 \
     --no-lockscreen --no-global-shortcuts > "$tmp/kwin.log" 2>&1 &
 pid=$!
 cleanup() {
+    for child in "${fixture_pid:-}" "${converter_pid:-}"; do
+        [ -n "$child" ] || continue
+        kill "$child" 2>/dev/null || :
+    done
     kill "$pid" 2>/dev/null || :
     n=0
     while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do
@@ -72,8 +77,14 @@ sleep 2
 echo "=== Private compositor plugin state ==="
 busctl --user --timeout=3s get-property org.kde.KWin /Plugins org.kde.KWin.Plugins LoadedPlugins || :
 echo "=== GTK fixture protocol ==="
-timeout -k 2s 8s env WAYLAND_DISPLAY=hud-probe GDK_BACKEND=wayland \
-    WAYLAND_DEBUG=client "$fixture" > "$tmp/fixture.log" 2>&1 || :
+env WAYLAND_DISPLAY=hud-probe GDK_BACKEND=wayland \
+    WAYLAND_DEBUG=client "$fixture" > "$tmp/fixture.log" 2>&1 &
+fixture_pid=$!
+i=0
+while ! grep -Fq "plasma-hud GTK verified window:" "$tmp/kwin.log"; do
+    if ! kill -0 "$fixture_pid" 2>/dev/null || [ "$i" -ge 80 ]; then break; fi
+    i=$((i+1)); sleep 0.1
+done
 grep -E 'gtk_shell1|gtk_surface1' "$tmp/fixture.log" || :
 echo "=== Compositor metadata ==="
 grep -F 'plasma-hud GTK shell metadata:' "$tmp/kwin.log" || :
@@ -89,3 +100,37 @@ else
     tail -n 60 "$tmp/fixture.log"
     exit 1
 fi
+
+echo "=== KDE converter test ==="
+# Test harness only: consume exact verified endpoints logged by the compositor.
+line=$(grep -F 'plasma-hud GTK verified window:' "$tmp/kwin.log" | head -n 1)
+set -f
+set -- $line
+set +f
+[ "$#" -eq 13 ] && [ "$6" = bus ] && [ "$8" = menubar ] && [ "${10}" = window ] && [ "${12}" = application ] || {
+    echo "FAIL: unexpected verified endpoint format"; exit 1;
+}
+"$converter" --serve "$7" "$9" "${11}" "${13}" > "$tmp/converter.log" 2>&1 &
+converter_pid=$!
+i=0
+while ! grep -Fq CONVERTER_READY "$tmp/converter.log"; do
+    if ! kill -0 "$converter_pid" 2>/dev/null || [ "$i" -ge 60 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: converter did not become ready"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+path=$(awk '/CONVERTER_READY/ {print $2; exit}' "$tmp/converter.log")
+if ! timeout -k 1s 12s "$converter" --verify "$path"; then
+    cat "$tmp/converter.log"
+    exit 1
+fi
+i=0
+while ! grep -Fxq 'Command executions: 1' "$tmp/fixture.log"; do
+    if [ "$i" -ge 40 ]; then
+        cat "$tmp/converter.log"
+        echo "FAIL: fixture did not execute converted command"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+echo "PASS: existing KDE converter exposed nested GTK4 menus and executed a command"

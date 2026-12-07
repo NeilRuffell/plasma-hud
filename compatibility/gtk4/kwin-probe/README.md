@@ -41,3 +41,7 @@ The original runtime harness loaded the probe but triggered desktop portal activ
 ## Verified window association probe
 
 The corrected no-activation bus test passed: GTK4 binds gtk_shell1 v1, associates its own wl_surface, and sends all menu/action paths. The next probe asynchronously compares the unique D-Bus connection's Unix PID with the Wayland client's PID and resolves the actual KWin window UUID through the surface. No scan or guessed endpoint. Strict PID equality intentionally rejects clients with differing peer identities (sandbox/broker compatibility not established); this is an initial provenance check, not a complete production authorization policy. Verification is diagnostic only, not an action execution path. The revised runtime test requires the verified UUID log. Build and runtime validation pending.
+
+## Converter test
+
+Window UUID and process provenance test passed on GTK4 4.24.1 / KWin 6.7.5. Imported unchanged KDE converter source at plasma-workspace v6.7.5 (see third_party/gmenu-dbusmenu-proxy/README.md). The separate test process receives verified endpoints from the isolated compositor log, exports com.canonical.dbusmenu, and a second test process traverses Tools/Nested and sends a clicked event. Fixture counter must increment. Names in the test are fixture assertions only. No production discovery or registration service, no host integration. Converter retains upstream limitations, including section alias handling and partial layout behavior. Build/runtime pending.

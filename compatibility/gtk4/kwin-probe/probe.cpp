@@ -67,7 +67,8 @@ private:
         state->reportedWindow = window->internalId();
         qInfo().noquote() << "plasma-hud GTK verified window:"
                           << state->reportedWindow.toString(QUuid::WithoutBraces)
-                          << "bus" << state->bus << "menubar" << state->menubar;
+                          << "bus" << state->bus << "menubar" << state->menubar
+                          << "window" << state->windowPath << "application" << state->applicationPath;
     }
 
     void verifyEndpoint(wl_resource *resource, SurfaceState *state)

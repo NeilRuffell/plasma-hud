@@ -24,3 +24,26 @@ add_library(plasmahud_gtk_shell_probe MODULE probe.cpp
 target_include_directories(plasmahud_gtk_shell_probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(plasmahud_gtk_shell_probe PRIVATE KWin::kwin Qt6::Core PkgConfig::WAYLAND_SERVER)
 # Deliberately no install target: build-only experiment.
+
+# Reuse KDE's converter, excluding its X11 discovery and session integration.
+set(vendor "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party")
+set(converter "${vendor}/gmenu-dbusmenu-proxy")
+set(types "${vendor}/libdbusmenuqt")
+set(converter_sources
+    converter-test.cpp
+    "${converter}/window.cpp" "${converter}/window.h"
+    "${converter}/menu.cpp" "${converter}/menu.h"
+    "${converter}/actions.cpp" "${converter}/actions.h"
+    "${converter}/gdbusmenutypes_p.cpp"
+    "${converter}/icons.cpp" "${converter}/utils.cpp"
+    "${types}/dbusmenutypes_p.cpp" "${types}/dbusmenushortcut_p.cpp")
+set_source_files_properties("${converter}/org.gtk.Actions.xml" "${converter}/org.gtk.Menus.xml"
+    PROPERTIES NO_NAMESPACE true INCLUDE "gdbusmenutypes_p.h")
+qt_add_dbus_interface(converter_sources "${converter}/org.gtk.Actions.xml" gtkactions_interface)
+qt_add_dbus_interface(converter_sources "${converter}/org.gtk.Menus.xml" gtkmenus_interface)
+qt_add_dbus_adaptor(converter_sources "${types}/com.canonical.dbusmenu.xml" "${converter}/window.h" Window)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/debug.h" "#pragma once\n#include <QLoggingCategory>\nQ_DECLARE_LOGGING_CATEGORY(DBUSMENUPROXY)\n")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/converter-logging.cpp" "#include \"debug.h\"\nQ_LOGGING_CATEGORY(DBUSMENUPROXY, \"plasmahud.test.converter\")\n")
+add_executable(hud_gtk4_converter_test ${converter_sources} "${CMAKE_CURRENT_BINARY_DIR}/converter-logging.cpp")
+target_include_directories(hud_gtk4_converter_test PRIVATE "${converter}" "${types}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(hud_gtk4_converter_test PRIVATE Qt6::Core Qt6::DBus Qt6::Gui)
