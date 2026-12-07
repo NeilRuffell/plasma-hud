@@ -32,4 +32,7 @@ target_link_libraries(dbusmenuqt
 
 set_property(TARGET dbusmenuqt PROPERTY POSITION_INDEPENDENT_CODE ON)
 
-target_include_directories(dbusmenuqt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(dbusmenuqt
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+)
