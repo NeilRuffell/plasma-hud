@@ -1,0 +1,313 @@
+diff --git a/src/support.c b/src/support.c
+--- a/src/support.c
++++ b/src/support.c
+@@ -27,7 +27,6 @@
+ #include <gtk/gtk.h>
+ #include <gdk/gdkwayland.h>
+ 
+-#include "blacklist.h"
+ #include "consts.h"
+ #include "support.h"
+ #include "platform.h"
+@@ -87,7 +86,7 @@
+ {
+ 	const char *proxy          = g_getenv("UBUNTU_MENUPROXY");
+ 	bool is_platform_supported = false;
+-	bool is_program_supported  = false;
++	bool is_export_enabled     = false;
+ 	bool should_run            = false;
+ 	static bool run_once       = true;
+ #if GTK_MAJOR_VERSION >= 3
+@@ -105,10 +104,9 @@
+ #else
+ 	is_platform_supported = true;
+ #endif
+-	is_program_supported =
+-	    (proxy == NULL || is_true(proxy)) && !is_blacklisted(g_get_prgname());
+-	should_run = is_program_supported && is_platform_supported && run_once;
+-	run_once   = !(is_program_supported && is_platform_supported);
++	is_export_enabled = proxy == NULL || is_true(proxy);
++	should_run = is_export_enabled && is_platform_supported && run_once;
++	run_once   = !(is_export_enabled && is_platform_supported);
+ 	return should_run;
+ }
+ 
+diff --git a/src/consts.h b/src/consts.h
+--- a/src/consts.h
++++ b/src/consts.h
+@@ -26,8 +26,6 @@
+ #define CONSTS_H
+ 
+ #define UNITY_GTK_MODULE_SCHEMA "org.appmenu.gtk-module.wayland"
+-#define BLACKLIST_KEY "blacklist"
+-#define WHITELIST_KEY "whitelist"
+ #define INNER_MENU_KEY "always-show-inner-menu"
+ #define RUN_ON_WAYLAND "run-on-wayland"
+ 
+diff --git a/src/datastructs.c b/src/datastructs.c
+--- a/src/datastructs.c
++++ b/src/datastructs.c
+@@ -526,32 +526,8 @@
+ 	if (accel_key != 0)
+ 	{
+ 		dbusmenu_menuitem_property_set_shortcut(item, accel_key, accel_mods);
+-	} else {
+-		// NOTE: Gimp adds a GimpAccelLabel (whose parent class is GtkLabel) instead of using the GtkAccelLabel.
+-		// To avoid depending on Gimp's source, look for a second label & grab the text from it if the type name matches.
+-		// While hacky, it's the best way I could find; the action the label represents can be gotten
+-		// but the accelerators inside it don't appear to have a getter.
+-		GtkLabel* gimp_label = gtk_menu_item_get_nth_label(menu_item, 1);
+-		if (gimp_label != NULL)
+-		{
+-			GType type = G_OBJECT_TYPE(G_OBJECT(gimp_label));
+-			const gchar* accel_text = gtk_label_get_text(gimp_label);
+-			if (g_strcmp0(g_type_name(type), "GimpAccelLabel") == 0 && accel_text != NULL && accel_text[0] != '\0') {
+-				gchar **parts = g_strsplit(accel_text, "+", -1);
+-				GVariantBuilder builder;
+-				g_variant_builder_init(&builder, G_VARIANT_TYPE("aas"));
+-				g_variant_builder_open(&builder, G_VARIANT_TYPE("as"));
+-				for (gint i = 0; parts[i] != NULL; i++) {
+-					g_variant_builder_add(&builder, "s", parts[i]);
+-				}
+-				g_variant_builder_close(&builder);
+-				g_strfreev(parts);
+-
+-				GVariant *variant = g_variant_builder_end(&builder);
+-				dbusmenu_menuitem_property_set_variant(item, DBUSMENU_MENUITEM_PROP_SHORTCUT, variant);
+-			}
+-		}
+ 	}
++	/* Custom text labels are not a standard GTK accelerator interface. */
+ }
+ 
+ static void fix_dbusmenu_checkbox(GtkMenuItem *menu_item, DbusmenuMenuitem *item)
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -27,7 +27,6 @@
+     "${SRC_DIR}/datastructs.c"
+     "${SRC_DIR}/hijack.c"
+     "${SRC_DIR}/support.c"
+-    "${SRC_DIR}/blacklist.c"
+     "${SRC_DIR}/platform.c"
+     "${GENERATED_DIR}/appmenu.c"
+     "${LIB_DIR}/unity-gtk-menu-item.c"
+diff --git a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -7,8 +7,6 @@
+     'hijack.h',
+     'support.c',
+     'support.h',
+-    'blacklist.c',
+-    'blacklist.h',
+     'platform.c',
+     'platform.h',
+     'consts.h'
+diff --git a/tests/meson.build b/tests/meson.build
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -28,7 +28,6 @@
+         '../src/appmenu-gtk-module.c',
+         '../src/hijack.c',
+         '../src/support.c',
+-        '../src/blacklist.c',
+         '../src/platform.c',
+     )
+     mnemonics = executable('test-mnemonics',
+diff --git a/tests/test-settings.c b/tests/test-settings.c
+--- a/tests/test-settings.c
++++ b/tests/test-settings.c
+@@ -1,6 +1,5 @@
+ /* Exercise the installed schema together with the module's consumers. */
+ #include "../src/support.h"
+-#include "../src/blacklist.h"
+ #include "../src/consts.h"
+ 
+ int main(int argc, char **argv)
+@@ -8,17 +7,12 @@
+     gtk_test_init(&argc, &argv, NULL);
+     GSettings *settings = appmenu_settings();
+     g_assert_nonnull(settings);
+-    g_assert_true(is_blacklisted("glade"));
+-    g_assert_true(is_blacklisted("mate-panel"));
+-    g_assert_false(is_blacklisted(NULL));
+-    const char *blacklist[] = { "settings-test", NULL };
+-    const char *whitelist[] = { "settings-test", "mate-panel", NULL };
+-    g_assert_true(g_settings_set_strv(settings, BLACKLIST_KEY, blacklist));
+-    g_assert_true(is_blacklisted("settings-test"));
+-    g_assert_false(is_blacklisted("glade"));
+-    g_assert_true(g_settings_set_strv(settings, WHITELIST_KEY, whitelist));
+-    g_assert_false(is_blacklisted("settings-test"));
+-    g_assert_false(is_blacklisted("mate-panel"));
++    GSettingsSchemaSource *source = g_settings_schema_source_get_default();
++    GSettingsSchema *schema = g_settings_schema_source_lookup(source, UNITY_GTK_MODULE_SCHEMA, TRUE);
++    g_assert_nonnull(schema);
++    g_assert_false(g_settings_schema_has_key(schema, "blacklist"));
++    g_assert_false(g_settings_schema_has_key(schema, "whitelist"));
++    g_settings_schema_unref(schema);
+     GtkWidget *bar = gtk_menu_bar_new();
+     g_object_ref_sink(bar);
+     g_object_set(gtk_widget_get_settings(bar), "gtk-shell-shows-menubar", TRUE, NULL);
+@@ -29,6 +23,10 @@
+     g_assert_true(gtk_widget_shell_shows_menubar(bar));
+     /* Disabling Wayland must leave X11 applications enabled. */
+     g_assert_true(g_settings_set_boolean(settings, RUN_ON_WAYLAND, FALSE));
++    /* The global enable flag, not the program name, controls initialization. */
++    g_setenv("UBUNTU_MENUPROXY", "0", TRUE);
++    g_assert_false(gtk_module_should_run());
++    g_setenv("UBUNTU_MENUPROXY", "1", TRUE);
+     g_assert_true(gtk_module_should_run());
+     g_assert_false(gtk_module_should_run());
+     g_object_unref(bar);
+diff --git a/data/org.appmenu.gtk-module.wayland.gschema.xml b/data/org.appmenu.gtk-module.wayland.gschema.xml
+--- a/data/org.appmenu.gtk-module.wayland.gschema.xml
++++ b/data/org.appmenu.gtk-module.wayland.gschema.xml
+@@ -1,16 +1,6 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <schemalist>
+   <schema id="org.appmenu.gtk-module.wayland" path="/org/appmenu/gtk-module/wayland/">
+-    <key name="blacklist" type="as">
+-      <summary>Application blacklist</summary>
+-      <description>List of applications where appmenu-gtk-module should be disabled.</description>
+-      <default>['anjuta','freeciv', 'freeciv-gtk3', 'glade','gwyddion']</default>
+-    </key>
+-    <key name="whitelist" type="as">
+-      <summary>Application whitelist</summary>
+-      <description>List of applications where appmenu-gtk-module should be enabled.</description>
+-      <default>[]</default>
+-    </key>
+     <key name="always-show-inner-menu" type="b">
+       <summary>Always show menus in application</summary>
+       <description>If this is enabled, menus will not removed from applications even if registrar found. Useful for HUD-only usage.</description>
+diff --git a/src/blacklist.c b/src/blacklist.c
+deleted file mode 100644
+--- a/src/blacklist.c
++++ /dev/null
+@@ -1,88 +0,0 @@
+-/*
+- * appmenu-gtk-module
+- * Copyright 2012 Canonical Ltd.
+- * Copyright (C) 2015-2017 Konstantin Pugin <ria.freelander@gmail.com>
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU Lesser General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public License
+- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+- *
+- * Authors: Ryan Lortie <desrt@desrt.ca>
+- *          William Hua <william.hua@canonical.com>
+- *          Konstantin Pugin <ria.freelander@gmail.com>
+- *          Lester Carballo Perez <lestcape@gmail.com>
+- */
+-
+-#include <gtk/gtk.h>
+-
+-#include "blacklist.h"
+-#include "consts.h"
+-#include "support.h"
+-
+-#include <stdlib.h>
+-#include <string.h>
+-
+-/* BLACKLIST is sorted alphabetically to allow O(log N) binary search */
+-static const char *const BLACKLIST[] = {
+-	"acroread",
+-	"appmenu-mate",
+-	"budgie-panel",
+-	"emacs",
+-	"emacs23",
+-	"emacs23-lucid",
+-	"emacs24",
+-	"emacs24-lucid",
+-	"indicator-applet",
+-	"mate-indicator-applet",
+-	"mate-indicator-applet-appmenu",
+-	"mate-indicator-applet-complete",
+-	"mate-menu",
+-	"mate-panel",
+-	"vala-panel",
+-	"wrapper-1.0",
+-	"wrapper-2.0"
+-};
+-
+-static int compare_strings(const void *key, const void *element)
+-{
+-	return strcmp(*(const char * const *)key, *(const char * const *)element);
+-}
+-
+-G_GNUC_INTERNAL
+-bool is_blacklisted(const char *name)
+-{
+-	if (name == NULL)
+-		return false;
+-
+-	GSettings *settings = appmenu_settings();
+-	if (settings != NULL)
+-	{
+-		gchar **list = g_settings_get_strv(settings, WHITELIST_KEY);
+-		gboolean listed = g_strv_contains((const gchar *const *)list, name);
+-		g_strfreev(list);
+-		if (listed)
+-			return false;
+-		list = g_settings_get_strv(settings, BLACKLIST_KEY);
+-		listed = g_strv_contains((const gchar *const *)list, name);
+-		g_strfreev(list);
+-		if (listed)
+-			return true;
+-	}
+-
+-	const char *key = name;
+-	const char *const *res = bsearch(&key,
+-	                                 BLACKLIST,
+-	                                 G_N_ELEMENTS(BLACKLIST),
+-	                                 sizeof(char *),
+-	                                 compare_strings);
+-	return res != NULL;
+-}
+diff --git a/src/blacklist.h b/src/blacklist.h
+deleted file mode 100644
+--- a/src/blacklist.h
++++ /dev/null
+@@ -1,33 +0,0 @@
+-/*
+- * appmenu-gtk-module
+- * Copyright 2012 Canonical Ltd.
+- * Copyright (C) 2015-2017 Konstantin Pugin <ria.freelander@gmail.com>
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU Lesser General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU Lesser General Public License
+- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+- *
+- * Authors: Ryan Lortie <desrt@desrt.ca>
+- *          William Hua <william.hua@canonical.com>
+- *          Konstantin Pugin <ria.freelander@gmail.com>
+- *          Lester Carballo Perez <lestcape@gmail.com>
+- */
+-
+-#ifndef BLACKLIST_H
+-#define BLACKLIST_H
+-
+-#include <glib.h>
+-#include <stdbool.h>
+-
+-G_GNUC_INTERNAL bool is_blacklisted(const char *name);
+-
+-#endif
