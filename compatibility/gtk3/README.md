@@ -34,9 +34,32 @@ timeout as success.
 
 ## Deployment policy
 
-No permanent deployment until the patched module passes regression and
-Wayland/XWayland runtime tests. Plan to use one GTK exporter selected by GTK's
-normal module resolution, scoped to the Plasma session. Do not overwrite
-distribution-owned files or enable the upstream profile/service in parallel.
+The patched module has passed automated regression and user-reported XWayland testing. Native Wayland testing of this exact patched build and persistent session activation remain pending.
+
+Run from the repository root:
+
+```sh
+sh compatibility/gtk3/test-session.sh
+sh compatibility/gtk3/install-session.sh
+```
+
+Log out and back in. Launch applications normally; no forced backend. The
+installer copies the binary to a GTK3 ABI/host-specific module lookup directory
+under the user's data directory, using the existing module name. Plasma's
+pre-startup script prepends that path, adds the GTK3-only module name and adds
+the private schema data directory. Existing search paths and module lists are
+preserved. No distribution-owned files are modified. Do not enable the upstream
+profile/service in parallel or use absolute paths for another exporter.
+
+To disable, remove the managed environment script and log out and back in:
+
+```sh
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/plasma-workspace/env/plasma-hud-gtk3.sh"
+```
+
+The private binary and schema files remain inert without the session path.
+A session restart may be necessary to clear inherited user-manager environment;
+a reboot clears it. Sandboxed applications and explicitly loaded conflicting
+exporters are outside this deployment validation.
 
 HUD visual design and interaction remain reserved for user specification.
