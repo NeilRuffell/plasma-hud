@@ -1,0 +1,15 @@
+[Unit]
+Description=Experimental Plasma HUD GTK4 menu converter
+After=plasma-kwin_wayland.service
+BindsTo=plasma-kwin_wayland.service
+PartOf=plasma-workspace-wayland.target graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=%h/.local/share/plasma-hud/gtk4-session/run.sh
+KillMode=control-group
+Restart=no
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=plasma-workspace-wayland.target
