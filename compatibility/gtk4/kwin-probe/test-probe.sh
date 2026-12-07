@@ -9,8 +9,9 @@ plugin="$base/kwin-probe/libplasmahud_gtk_shell_probe.so"
 fixture="$base/menu-fixture"
 converter="$base/kwin-probe/hud_gtk4_converter_test"
 search="$base/kwin-probe/hud_gtk4_search_test"
+active="$base/kwin-probe/hud_gtk4_active_task_test"
 if [ "${1:-}" != "--private-session" ]; then
-    [ -r "$plugin" ] && [ -x "$fixture" ] && [ -x "$converter" ] && [ -x "$search" ] || {
+    [ -r "$plugin" ] && [ -x "$fixture" ] && [ -x "$converter" ] && [ -x "$search" ] && [ -x "$active" ] || {
         echo "Build the probe and GTK4 fixture first." >&2
         exit 1
     }
@@ -31,7 +32,7 @@ if [ "${1:-}" != "--private-session" ]; then
         XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config" \
         XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" \
         QT_PLUGIN_PATH="$tmp/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}" \
-        timeout -k 5s 90s dbus-run-session --config-file="$here/test-bus.conf" -- \
+        timeout -k 5s 120s dbus-run-session --config-file="$here/test-bus.conf" -- \
         sh "$here/test-probe.sh" --private-session "$tmp"
     exit $?
 fi
@@ -44,7 +45,9 @@ case "$services" in
     'as 1 "org.freedesktop.DBus"'|'as 0') ;;
     *) echo "FAIL: unexpected activatable services; refusing to start KWin" >&2; exit 1 ;;
 esac
-kwin_wayland --virtual --socket hud-probe --width 800 --height 600 \
+# Permit the task-model protocol in this disposable compositor only.
+# Never set this in the actual Plasma session or its environment.
+env KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --socket hud-probe --width 800 --height 600 \
     --no-lockscreen --no-global-shortcuts > "$tmp/kwin.log" 2>&1 &
 pid=$!
 cleanup() {
@@ -149,6 +152,23 @@ while ! grep -Fxq 'Window 1: Command executions: 1' "$tmp/fixture.log" ||
 done
 echo "PASS: HUD search executed independent commands in two GTK4 windows"
 
+echo "=== Actual active-task model test ==="
+if ! env WAYLAND_DISPLAY=hud-probe QT_QPA_PLATFORM=wayland "$active" "$first" "$second"; then
+    cat "$tmp/converter.log"
+    tail -n 80 "$tmp/kwin.log"
+    exit 1
+fi
+i=0
+while ! grep -Fxq 'Window 1: Command executions: 2' "$tmp/fixture.log" ||
+      ! grep -Fxq 'Window 2: Command executions: 2' "$tmp/fixture.log"; do
+    if [ "$i" -ge 40 ]; then
+        tail -n 40 "$tmp/fixture.log"
+        echo "FAIL: active-task commands were not independently executed"; exit 1
+    fi
+    i=$((i+1)); sleep 0.1
+done
+echo "PASS: actual active-task selection routed commands to both GTK4 windows"
+
 echo "=== Converter lifetime test ==="
 "$converter" --close "$first"
 i=0
@@ -165,7 +185,7 @@ while :; do
 done
 "$converter" --verify "$second"
 i=0
-while ! grep -Eq '^Window [12]: Command executions: 2$' "$tmp/fixture.log"; do
+while ! grep -Eq '^Window [12]: Command executions: 3$' "$tmp/fixture.log"; do
     if [ "$i" -ge 40 ]; then
         echo "FAIL: surviving window command not executed"; exit 1
     fi

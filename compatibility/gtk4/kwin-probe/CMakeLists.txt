@@ -59,3 +59,17 @@ add_executable(hud_gtk4_search_test importer-search-test.cpp
     "${hud_src}/hudsearchwidget.cpp" "${hud_src}/hudsearchwidget.h")
 target_include_directories(hud_gtk4_search_test PRIVATE "${hud_src}")
 target_link_libraries(hud_gtk4_search_test PRIVATE dbusmenuqt Qt6::Core Qt6::Widgets Qt6::DBus)
+
+# Compile the actual applet model outside plasmashell for an isolated Wayland
+# focus-routing test, using the same dependencies as the production applet.
+find_package(KF6 REQUIRED COMPONENTS Config I18n WindowSystem)
+find_package(Plasma 6.5 REQUIRED)
+find_package(LibTaskManager REQUIRED CONFIG)
+add_executable(hud_gtk4_active_task_test active-task-test.cpp
+    "${hud_src}/appmenumodel.cpp" "${hud_src}/appmenumodel.h"
+    "${hud_src}/hudsearchwidget.cpp" "${hud_src}/hudsearchwidget.h")
+target_include_directories(hud_gtk4_active_task_test PRIVATE "${hud_src}")
+target_compile_definitions(hud_gtk4_active_task_test PRIVATE TRANSLATION_DOMAIN="plasma_applet_org.kde.plasma.appmenu")
+target_link_libraries(hud_gtk4_active_task_test PRIVATE dbusmenuqt
+    Qt6::Core Qt6::Widgets Qt6::Quick Qt6::DBus
+    Plasma::Plasma KF6::WindowSystem KF6::I18n PW::LibTaskManager)
