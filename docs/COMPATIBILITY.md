@@ -87,3 +87,5 @@ GTK4 standard GMenuModel/GAction D-Bus exports verified from GTK source; native 
 ## Consolidation scope
 
 User explicitly excludes libadwaita/local popover discovery. Retain native KDE/Qt menus, generic GTK3 exporter, existing XWayland provider and experimental GTK4 exported menubar bridge. Remove unvalidated accessibility and preload diagnostics from the active branch; historical commits retain investigation evidence. No application-name exceptions. GTK2 exporter support remains unvalidated and is not claimed. Production GTK4 protocol completeness and packaging remain open. Proceed to HUD interface design after the consolidated regression check; do not pursue arbitrary local controls.
+
+Consolidation gate: rerun native CTest, GTK3 patched upstream CTest and the isolated GTK4 harness. Do not interpret fixture success as universal application coverage. No further local-popover investigation.

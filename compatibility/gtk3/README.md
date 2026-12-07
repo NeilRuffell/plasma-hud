@@ -34,7 +34,7 @@ timeout as success.
 
 ## Deployment policy
 
-The patched module has passed automated regression and user-reported XWayland testing. The exact patched build also works under native Wayland with explicit activation. Persistent session activation remains pending.
+The patched module has passed automated regression and user-reported XWayland testing. The exact patched build also works under native Wayland with explicit activation. Persistent session activation was subsequently validated by normal application launch after logout/login.
 
 Run from the repository root:
 
