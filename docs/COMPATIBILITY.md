@@ -45,3 +45,5 @@ Build the pinned candidate under the ignored `build/compatibility/gtk3/` directo
 ## GTK4 investigation
 
 GTK4 standard GMenuModel/GAction D-Bus exports verified from GTK source; native Wayland sends GTK shell metadata, X11 uses _GTK_* properties. KWin v6.7.5 tree contains KDE appmenu implementation but no GTK shell implementation located by filename. Added generic GTK4 fixture separating a published menubar from local-only popover model. Build/runtime pending. Reuse converter where practical, avoid application-name/path guessing. No GTK4 production support claimed.
+
+- GTK4 fixture built and launched under native Wayland with GTK 4.24.1+ds-1 on Ubuntu 26.10. User reports no global menus. Fixture printed `Command executions: 1`, confirming a local action executed; external activation not yet tested. Nonfatal GtkGizmo sizing and Gdk presentation timing warnings observed. Next isolate D-Bus menu export and compositor protocol advertisement, then test XWayland. No production changes.
